@@ -2,7 +2,7 @@
 
 Living reference for developing the app. Update this file in the same pull request as any change that alters behaviour, data format or scope.
 
-- **Status:** v1.1 (single-file offline app, bug-fix release)
+- **Status:** v1.1 (single-file offline app, bug-fix release). Next: Phase 2, Google Drive sync.
 - **Owner:** edreijers-ship-it
 - **Main file:** `chess-progress-tracker.html`
 
@@ -14,8 +14,8 @@ Help a parent and child (two players) build a steady chess training habit and se
 
 ### Guiding principles
 
-1. **Zero setup.** Open one HTML file in any browser. No install, account, server or build step.
-2. **Private by default.** Data stays on the device. Nothing is uploaded unless a future feature explicitly asks the user first.
+1. **Zero setup.** Open one HTML file in any browser. No install, server or build step. A Google account is needed only for the optional Drive sync.
+2. **Private by default.** Data stays on the device unless the user signs in to Google Drive sync, which stores it only in the user's own Drive.
 3. **Fast logging.** Logging a session should take under 15 seconds on a phone.
 4. **Process over results.** Encourage consistent practice and small goals, not only rating chasing.
 5. **Backwards compatible data.** A backup exported from any earlier version must still import.
@@ -130,7 +130,16 @@ Used both on load and on import. A file is rejected if it has no `profiles.son` 
 - Numbers are coerced; invalid or non-positive values become `0` or `null`.
 - Goals without text are dropped.
 
-### 4.4 Schema changes
+### 4.4 Planned schema v2 (Phase 2, for sync)
+Needed so two devices can edit offline and be merged safely:
+- Top level: `schemaVersion: 2`, `updatedAt` (ISO time).
+- Each entry, goal and profile gets `updatedAt` (ISO time of last change).
+- Deleting keeps a tombstone (`deleted: true`, `updatedAt`) instead of removing the record, so a delete on one device isn't undone by another. Tombstones older than 90 days can be purged.
+- Entries get `createdAt`; chronological ordering becomes `date`, then `createdAt` (array order is not reliable after a merge).
+- Profiles move from fixed `son`/`dad` keys to a list with ids, so later "any number of profiles" doesn't need another migration. Existing `son`/`dad` become profiles with those ids.
+- v1 data and v1 backups are migrated automatically on load/import.
+
+### 4.5 Schema changes
 - Adding optional fields: keep key `chessProgress.v1`, give the field a default in `normalize()`.
 - Breaking changes: introduce `chessProgress.v2`, migrate from v1 on first load, keep importing v1 backups.
 
@@ -156,30 +165,45 @@ Used both on load and on import. A file is rejected if it has no `profiles.son` 
 - One rating line mixes all rating types (blitz, rapid, puzzle, FIDE…).
 - Chart x-axis is by entry, not by date; it shows one player at a time.
 - Weekly targets are fixed in code.
-- Data can be lost if the browser clears storage (for example iOS Safari after a period of not opening the page) or the file is moved.
+- Data can be lost if the browser clears storage (for example iOS Safari after a period of not opening the page) or the file is moved. Data is only on one device. (Addressed by Phase 2.)
 
 ## 7. Roadmap
 
 Priorities are suggestions; reorder as needed.
 
-### Phase 2 — Usability
-1. Edit an entry; confirm or undo delete.
-2. Rename button that works on phones.
-3. **Rating type** per entry (e.g. `blitz`, `rapid`, `classical`, `puzzle`, `fide`, `national`), with one chart line per type.
-4. Date-based chart x-axis; option to show both players together.
-5. Weekly targets editable per profile.
-6. Backup reminder (e.g. "last export was 14 days ago").
+### Phase 2 — Google Drive sync (data available from any device)
+Placed before the usability work because it changes core parts of the app: where it runs, how data is stored, and the data model. Building the Phase 3 features on the current model would mean migrating them again.
 
-### Phase 3 — Automatic data
-7. **Lichess import:** from a username, fetch games and rating history via the public API (no login needed).
-8. **Chess.com import:** monthly game archives and current ratings via the public API.
-9. Avoid duplicates when importing the same games twice (use the source game id).
+1. **Host on GitHub Pages** (`https://edreijers-ship-it.github.io/…`). Required: Google sign-in only works from an `https://` address, not from a double-clicked file. The downloadable single file keeps working offline without sync.
+2. **Storage layer:** move all reads/writes behind one module (`loadLocal`, `saveLocal`, `pull`, `push`) so the UI no longer touches `localStorage` directly.
+3. **Schema v2** with change times, tombstones and profile ids (see 4.4), plus automatic migration from v1 and tests for it.
+4. **Google Drive sync:**
+   - Sign in with Google Identity Services in the browser; no server.
+   - Scope `drive.file` (the app can only see files it created; non-sensitive scope).
+   - Data stored as one JSON file, `chess-progress-data.json`, in a "Chess Tracker" folder in the user's Drive, so it's visible and can be downloaded or restored by hand.
+   - localStorage stays as the offline copy. Sync on open, after each change (debounced), and on a "Sync now" button.
+   - Merge rule: per record, newest `updatedAt` wins; tombstones win over older edits. Never overwrite the Drive file with a blind replace.
+   - Status shown in the header: signed in as, last synced, offline / error.
+   - One-time setup by the owner: a Google Cloud project with the Drive API enabled and an OAuth client ID whose authorized origin is the GitHub Pages address. Each family member signs in with the Google account that owns the file (or the file is shared with them).
+5. **Installable app:** web app manifest and service worker, so it installs on phones and works offline (moved here from the old Phase 4, since hosting happens in this phase).
 
-### Phase 4 — Reach and insight
-10. Host on GitHub Pages; add a web app manifest and service worker so it installs on phones and works offline.
-11. Tags for openings and mistake types (e.g. "hung a piece", "time trouble"), with a "most common mistakes this month" view.
-12. Tournament results (score, performance rating).
-13. Any number of profiles.
+### Phase 3 — Usability
+6. Edit an entry; confirm or undo delete.
+7. Rename button that works on phones.
+8. **Rating type** per entry (e.g. `blitz`, `rapid`, `classical`, `puzzle`, `fide`, `national`), with one chart line per type.
+9. Date-based chart x-axis; option to show both players together.
+10. Weekly targets editable per profile.
+11. Backup reminder (e.g. "last export was 14 days ago"), shown only when Drive sync is off.
+
+### Phase 4 — Automatic data
+12. **Lichess import:** from a username, fetch games and rating history via the public API (no login needed).
+13. **Chess.com import:** monthly game archives and current ratings via the public API.
+14. Avoid duplicates when importing the same games twice (use the source game id).
+
+### Phase 5 — Insight
+15. Tags for openings and mistake types (e.g. "hung a piece", "time trouble"), with a "most common mistakes this month" view.
+16. Tournament results (score, performance rating).
+17. Any number of profiles (data model is ready from Phase 2).
 
 ## 8. Definition of done (for any change)
 
@@ -190,6 +214,8 @@ Priorities are suggestions; reorder as needed.
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **Roadmap update (2026-12):** Google Drive sync added as Phase 2, ahead of usability, because it changes hosting, storage and the data model. Hosting/installable app moved into Phase 2. Planned schema v2 documented (4.4).
 
 - **v1.1 (2026-12):** Same-day entries now ordered by logging order (fixes wrong "Current rating"); import validates and cleans files; HTML escaping for ids and ratings; Export works in Firefox/Safari; 7/30-day windows are exact and ignore future dates; future dates blocked in the form; puzzles/result saved only for matching activity types; logic tests and CI added; this spec added.
 - **v1.0 (2026-11):** First version: two profiles, activity log, dashboard, rating chart, weekly plan, goals, history, JSON backup.
