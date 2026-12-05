@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chess Progress Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Chess Tracker">
 <style>
   :root { --accent: #2563eb; --bg: #f6f7f9; --panel: #ffffff; --border: #e2e5ea; --text: #1f2430; --muted: #6b7280; }
   * { box-sizing: border-box; }
@@ -705,6 +712,10 @@ syncForm();
 store.save(data);
 render();
 initGoogle();
+// Installable app: offline support on the hosted (https) version only.
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 if (syncCfg.enabled) { if (tokenValid()) syncNow(); else setSync("signin"); }
 </script>
 </body>
