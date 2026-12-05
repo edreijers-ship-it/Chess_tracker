@@ -2,7 +2,7 @@
 
 Living reference for developing the app. Update this file in the same pull request as any change that alters behaviour, data format or scope.
 
-- **Status:** v2.0 (schema v2 + Google Drive sync). Next: finish Phase 2 hosting/installable app, then Phase 3.
+- **Status:** v2.1 (Drive sync, installable app). Phase 2 complete; next: Phase 3.
 - **Owner:** edreijers-ship-it
 - **Main file:** `chess-progress-tracker.html`
 
@@ -97,6 +97,11 @@ Setup guide: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
 - All devices must sign in with the same Google account (with `drive.file`, a file shared from another account isn't visible to the app).
 - *Disconnect* revokes the token and stops syncing on that device; data stays on the device and in Drive.
 
+### 3.10 Installable app
+- `manifest.webmanifest` (name, icons in `icons/`, standalone display, start page `chess-progress-tracker.html`) and iOS meta tags / `apple-touch-icon`.
+- `sw.js` service worker, registered only on `https://`: pages are network-first (updates arrive immediately) with the cached copy used offline; icons/manifest are cache-first; requests to other sites (Google sign-in, Drive) are never cached. Bump `CACHE` in `sw.js` when the list of cached files changes.
+- Install: Android Chrome → menu → *Install app* / *Add to Home screen*; iPhone Safari → Share → *Add to Home Screen*; desktop Chrome/Edge → install icon in the address bar.
+
 ## 4. Data model
 
 ### 4.1 Storage
@@ -167,6 +172,7 @@ Used by sync and import. For profiles, entries and goals separately: union by `i
 - The UI is fully re-rendered from `data` and `active` after every change (`render()`).
 - Code sections in the script: configuration → helpers → data model (`normalize`) → merging → storage layer (`store`) → queries → changes (`commit`) → rendering → Google Drive sync → event wiring.
 - External code: only Google's sign-in script (`accounts.google.com/gsi/client`), loaded only when sync is available.
+- `tests/app.test.js` checks the manifest, icons and service worker file list.
 - `index.html` redirects to `chess-progress-tracker.html` so the hosted site root works.
 - All user- or file-supplied text placed into HTML must go through `esc()`.
 - Chart is drawn on `<canvas>` and redrawn on window resize.
@@ -201,7 +207,7 @@ Placed before the usability work because it changes core parts of the app: where
 2. ✅ **Schema v2** with change times, tombstones and profile ids, automatic migration from v1, tests (4.2–4.4).
 3. ✅ **Google Drive sync** (3.9).
 4. ✅ **Hosting + Google client ID:** GitHub Pages from `main` (repo public) at `https://edreijers-ship-it.github.io/Chess_tracker/`; OAuth client ID set in `GOOGLE_CLIENT_ID` (origin `https://edreijers-ship-it.github.io`, consent screen in Testing mode, family accounts added as test users).
-5. **Installable app:** web app manifest and service worker, so it installs on phones and works offline (moved here from the old Phase 4, since hosting happens in this phase).
+5. ✅ **Installable app:** web app manifest, icons and service worker (3.10).
 
 ### Phase 3 — Usability
 6. Edit an entry; confirm or undo delete.
@@ -230,6 +236,8 @@ Placed before the usability work because it changes core parts of the app: where
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **v2.1 (2026-12):** Installable app (manifest, icons, offline service worker). Fix: Result/Opponent fields hidden for non-game activities. Phase 2 complete.
 
 - **v2.0 (2026-12):** Schema v2 with automatic v1 migration; storage layer; Google Drive sync (needs one-time setup); import now merges instead of replacing; reset propagates through sync; `index.html` for hosting; tests for migration, merge and sync.
 
