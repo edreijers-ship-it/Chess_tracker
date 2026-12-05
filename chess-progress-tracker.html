@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Progress Tracker</title>
+<style>
+  :root { --accent: #2563eb; --bg: #f6f7f9; --panel: #ffffff; --border: #e2e5ea; --text: #1f2430; --muted: #6b7280; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 18px; margin: 0; }
+  .tabs { display: flex; gap: 8px; }
+  .tab { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px; padding: 7px 16px; font-size: 14px; cursor: pointer; }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .actions { display: flex; gap: 8px; }
+  button { font: inherit; cursor: pointer; }
+  .actions button { border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+  .actions button.danger { color: #b91c1c; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px 20px 40px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .card .label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .card .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .card .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .grid .panel { margin-bottom: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  form input, form select { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: inherit; font-size: 14px; color: var(--text); border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .submit { background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 9px 16px; font-weight: 600; width: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .del { border: none; background: none; color: #b91c1c; font-size: 14px; padding: 0 4px; }
+  #chart { width: 100%; height: 240px; display: block; }
+  .plan-row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+  .plan-row:last-of-type { border-bottom: none; }
+  .plan-row .ok { color: #059669; font-weight: 700; }
+  .plan-row .miss { color: var(--muted); }
+  .plan-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .goal { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+  .goal:last-child { border-bottom: none; }
+  .goal.done span { text-decoration: line-through; color: var(--muted); }
+  .goal span { flex: 1; }
+  .goal-form { display: flex; gap: 8px; margin-bottom: 10px; }
+  .goal-form input { flex: 1; padding: 7px 9px; font: inherit; border: 1px solid var(--border); border-radius: 8px; }
+  .goal-form button { border: 1px solid var(--border); background: var(--bg); border-radius: 8px; padding: 7px 12px; }
+  details summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  details ul { font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chess Progress Tracker</h1>
+  <div class="tabs">
+    <button class="tab" id="tab-son" title="Double-click to rename"></button>
+    <button class="tab" id="tab-dad" title="Double-click to rename"></button>
+  </div>
+  <div class="actions">
+    <button id="exportBtn">Export JSON</button>
+    <button id="importBtn">Import JSON</button>
+    <input type="file" id="importFile" accept="application/json" hidden>
+    <button id="clearBtn" class="danger">Reset all</button>
+  </div>
+</header>
+<main>
+  <section class="cards" id="stats"></section>
+  <section class="grid">
+    <div class="panel">
+      <h2>Log activity</h2>
+      <form id="entryForm">
+        <div class="row2">
+          <label>Date <input type="date" id="fDate" required></label>
+          <label>Activity
+            <select id="fType">
+              <option value="tactics">Tactics / puzzles</option>
+              <option value="game">Game</option>
+              <option value="lesson">Lesson / club</option>
+              <option value="tournament">Tournament</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+        </div>
+        <div class="row2">
+          <label>Minutes <input type="number" id="fMinutes" min="0" step="5" value="15"></label>
+          <label id="wrapPuzzles">Puzzles solved <input type="number" id="fPuzzles" min="0"></label>
+        </div>
+        <div class="row2" id="wrapGame" hidden>
+          <label>Result
+            <select id="fResult">
+              <option value="win">Win</option>
+              <option value="draw">Draw</option>
+              <option value="loss">Loss</option>
+            </select>
+          </label>
+          <label>Opponent rating <input type="number" id="fOpp" min="0" placeholder="optional"></label>
+        </div>
+        <label>Rating after session <input type="number" id="fRating" min="0" placeholder="optional — used for the chart"></label>
+        <label>Notes <input type="text" id="fNotes" placeholder="e.g. back-rank mates, opened with 1.e4, felt great"></label>
+        <button type="submit" class="submit">Add entry</button>
+      </form>
+    </div>
+    <div class="panel">
+      <h2>Rating over time</h2>
+      <canvas id="chart"></canvas>
+    </div>
+  </section>
+  <section class="grid">
+    <div class="panel">
+      <h2>This week vs plan</h2>
+      <div id="weekPlan"></div>
+      <div class="plan-note">Suggested weekly rhythm: 5×15 min tactics, 3 games, 1 lesson/club, about 1 tournament per month.</div>
+    </div>
+    <div class="panel">
+      <h2>Goals</h2>
+      <form class="goal-form" id="goalForm">
+        <input type="text" id="goalText" placeholder="e.g. Solve 20 puzzles without hanging a queen" required>
+        <button type="submit">Add</button>
+      </form>
+      <div id="goalList"></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>History</h2>
+    <div id="entriesWrap"></div>
+  </section>
+  <details class="panel">
+    <summary>How to use</summary>
+    <ul>
+      <li>Pick a profile tab (you or your son), then log each session right after it happens.</li>
+      <li>“Rating after session” is optional — fill it in whenever you have an official or platform rating; the chart uses only entries that have one.</li>
+      <li>All data is stored in this browser only (nothing is uploaded). Use Export JSON regularly to back up, and Import JSON to restore on another device.</li>
+      <li>Copy this single .html file to any phone or computer and open it in a browser — it works offline.</li>
+      <li>Double-click a profile tab to rename it.</li>
+    </ul>
+  </details>
+</main>
+<script>
+const KEY = "chessProgress.v1";
+const COLORS = { son: "#2563eb", dad: "#059669" };
+const TYPE_LABELS = { tactics: "Tactics", game: "Game", lesson: "Lesson", tournament: "Tournament", other: "Other" };
+
+function seed() {
+  return { active: "son", profiles: { son: { name: "Son", entries: [], goals: [] }, dad: { name: "Dad", entries: [], goals: [] } } };
+}
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function posNum(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
+// Validate and clean data coming from localStorage or an imported file.
+// Returns a well-formed state object, or null if the data is not a tracker file.
+function normalize(raw) {
+  if (!raw || typeof raw !== "object" || !raw.profiles) return null;
+  const out = seed();
+  for (const key of ["son", "dad"]) {
+    const p = raw.profiles[key];
+    if (!p || typeof p !== "object") return null;
+    if (typeof p.name === "string" && p.name.trim()) out.profiles[key].name = p.name.trim().slice(0, 40);
+    out.profiles[key].entries = (Array.isArray(p.entries) ? p.entries : [])
+      .filter(e => e && typeof e === "object" && DATE_RE.test(e.date))
+      .map(e => ({
+        id: String(e.id || uid()),
+        date: e.date,
+        type: Object.prototype.hasOwnProperty.call(TYPE_LABELS, e.type) ? e.type : "other",
+        minutes: posNum(e.minutes) || 0,
+        puzzles: posNum(e.puzzles) || 0,
+        result: e.type === "game" ? (["win", "draw", "loss"].includes(e.result) ? e.result : "win") : null,
+        opp: posNum(e.opp),
+        rating: posNum(e.rating),
+        notes: typeof e.notes === "string" ? e.notes : ""
+      }));
+    out.profiles[key].goals = (Array.isArray(p.goals) ? p.goals : [])
+      .filter(g => g && typeof g === "object" && typeof g.text === "string")
+      .map(g => ({ id: String(g.id || uid()), text: g.text, done: !!g.done }));
+  }
+  out.active = raw.active === "dad" ? "dad" : "son";
+  return out;
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) { const s = normalize(JSON.parse(raw)); if (s) return s; }
+  } catch (e) {}
+  return seed();
+}
+let state = load();
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+function prof() { return state.profiles[state.active]; }
+function uid() { return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function pad2(n) { return String(n).padStart(2, "0"); }
+function fmtDate(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+function todayStr() { return fmtDate(new Date()); }
+function shortDate(ds) { return new Date(ds + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }); }
+function daysAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return fmtDate(d); }
+
+// Oldest first. Entries on the same date keep the order they were logged in
+// (array order — Array.prototype.sort is stable).
+function chrono(list) { return [...list].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0); }
+// Entries from the last `days` calendar days, today included; future-dated entries excluded.
+function inRange(days) {
+  const from = daysAgo(days - 1), to = todayStr();
+  return prof().entries.filter(e => e.date >= from && e.date <= to);
+}
+function ratingNow() {
+  const withRating = chrono(prof().entries.filter(e => e.rating && e.date <= todayStr()));
+  return withRating.length ? withRating[withRating.length - 1].rating : null;
+}
+function streak() {
+  const days = new Set(prof().entries.map(e => e.date));
+  let s = 0;
+  const d = new Date();
+  if (!days.has(fmtDate(d))) d.setDate(d.getDate() - 1);
+  while (days.has(fmtDate(d))) { s++; d.setDate(d.getDate() - 1); }
+  return s;
+}
+function weekStats() {
+  const d = new Date();
+  const ws = new Date(d); ws.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  const we = new Date(ws); we.setDate(ws.getDate() + 7);
+  const list = prof().entries.filter(e => e.date >= fmtDate(ws) && e.date < fmtDate(we));
+  return {
+    tactics: list.filter(e => e.type === "tactics").length,
+    games: list.filter(e => e.type === "game").length,
+    lessons: list.filter(e => e.type === "lesson").length,
+    tournaments: list.filter(e => e.type === "tournament").length,
+    minutes: list.reduce((s, e) => s + (e.minutes || 0), 0)
+  };
+}
+function gameRecord() {
+  const g = inRange(30).filter(e => e.type === "game");
+  const w = g.filter(e => e.result === "win").length;
+  const d = g.filter(e => e.result === "draw").length;
+  const l = g.filter(e => e.result === "loss").length;
+  return { w, d, l, total: g.length };
+}
+
+function renderStats() {
+  const r30 = inRange(30);
+  const games = gameRecord();
+  const rating = ratingNow();
+  const cards = [
+    { label: "Current rating", value: rating != null ? rating : "—", sub: rating != null ? "last logged" : "add a rating to an entry" },
+    { label: "Day streak", value: streak(), sub: "days in a row with activity" },
+    { label: "Sessions 7d", value: inRange(7).length, sub: "last 7 days" },
+    { label: "Sessions 30d", value: r30.length, sub: "last 30 days" },
+    { label: "Minutes 30d", value: r30.reduce((s, e) => s + (e.minutes || 0), 0), sub: "total training time" },
+    { label: "Puzzles 30d", value: r30.reduce((s, e) => s + (e.puzzles || 0), 0), sub: "solved" },
+    { label: "Games 30d", value: games.total, sub: games.total ? games.w + "W / " + games.d + "D / " + games.l + "L" : "no games logged" },
+    { label: "Tournaments 30d", value: r30.filter(e => e.type === "tournament").length, sub: "over-the-board events" }
+  ];
+  document.getElementById("stats").innerHTML = cards.map(c =>
+    '<div class="card"><div class="label">' + esc(c.label) + '</div><div class="value">' + esc(c.value) + '</div><div class="sub">' + esc(c.sub) + "</div></div>"
+  ).join("");
+}
+
+function renderWeek() {
+  const w = weekStats();
+  const rows = [
+    ["Tactics sessions", w.tactics, 5],
+    ["Games played", w.games, 3],
+    ["Lessons / club", w.lessons, 1],
+    ["Total minutes", w.minutes, 120]
+  ];
+  document.getElementById("weekPlan").innerHTML = rows.map(r =>
+    '<div class="plan-row"><span>' + esc(r[0]) + '</span><span class="' + (r[1] >= r[2] ? "ok" : "miss") + '">' + esc(r[1]) + " / " + esc(r[2]) + (r[1] >= r[2] ? " ✓" : "") + "</span></div>"
+  ).join("");
+}
+
+function renderGoals() {
+  const list = document.getElementById("goalList");
+  if (!prof().goals.length) { list.innerHTML = '<div class="empty">No goals yet — add small, process-focused ones.</div>'; return; }
+  list.innerHTML = prof().goals.map(g =>
+    '<div class="goal' + (g.done ? " done" : "") + '"><input type="checkbox" data-goal="' + esc(g.id) + '"' + (g.done ? " checked" : "") + "><span>" + esc(g.text) + "</span><button class=\"del\" data-delgoal=\"" + esc(g.id) + '" title="Delete">✕</button></div>'
+  ).join("");
+}
+
+function details(e) {
+  const parts = [];
+  if (e.minutes) parts.push(e.minutes + " min");
+  if (e.type === "tactics" && e.puzzles) parts.push(e.puzzles + " puzzles");
+  if (e.type === "game") parts.push(e.result + (e.opp ? " vs " + e.opp : ""));
+  return parts.join(" · ") || "—";
+}
+function renderEntries() {
+  const wrap = document.getElementById("entriesWrap");
+  const list = chrono(prof().entries).reverse();
+  if (!list.length) { wrap.innerHTML = '<div class="empty">No entries yet. Log the first session above.</div>'; return; }
+  wrap.innerHTML = "<table><thead><tr><th>Date</th><th>Activity</th><th>Details</th><th>Rating</th><th>Notes</th><th></th></tr></thead><tbody>" +
+    list.map(e =>
+      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + "</td><td>" + esc(details(e)) + "</td><td>" + esc(e.rating || "") + "</td><td>" + esc(e.notes) + '</td><td><button class="del" data-del="' + esc(e.id) + '" title="Delete">✕</button></td></tr>'
+    ).join("") + "</tbody></table>";
+}
+
+function drawChart() {
+  const canvas = document.getElementById("chart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 600;
+  const h = 240;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const pts = chrono(prof().entries.filter(e => e.rating));
+  if (!pts.length) {
+    ctx.fillStyle = "#6b7280"; ctx.font = "14px system-ui";
+    ctx.fillText("Add entries with a rating to see the chart here.", 8, 28);
+    return;
+  }
+  const padL = 46, padR = 14, padT = 14, padB = 28;
+  const iw = w - padL - padR, ih = h - padT - padB;
+  let min = Infinity, max = -Infinity;
+  pts.forEach(p => { min = Math.min(min, p.rating); max = Math.max(max, p.rating); });
+  if (min === max) { min -= 50; max += 50; }
+  min -= 30; max += 30;
+  const x = i => padL + (pts.length === 1 ? iw / 2 : i * iw / (pts.length - 1));
+  const y = v => padT + ih - (v - min) / (max - min) * ih;
+  ctx.strokeStyle = "#e5e7eb"; ctx.fillStyle = "#6b7280"; ctx.font = "11px system-ui"; ctx.textAlign = "right";
+  for (let i = 0; i <= 4; i++) {
+    const v = min + (max - min) * i / 4, yy = y(v);
+    ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(w - padR, yy); ctx.stroke();
+    ctx.fillText(Math.round(v), padL - 6, yy + 4);
+  }
+  ctx.textAlign = "center";
+  const step = Math.max(1, Math.ceil(pts.length / 5));
+  pts.forEach((p, i) => { if (i % step === 0 || i === pts.length - 1) ctx.fillText(shortDate(p.date), x(i), h - 8); });
+  const accent = getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#2563eb";
+  ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.beginPath();
+  pts.forEach((p, i) => { i ? ctx.lineTo(x(i), y(p.rating)) : ctx.moveTo(x(i), y(p.rating)); });
+  ctx.stroke();
+  ctx.fillStyle = "#fff";
+  pts.forEach((p, i) => { ctx.beginPath(); ctx.arc(x(i), y(p.rating), 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
+}
+
+function render() {
+  document.body.style.setProperty("--accent", COLORS[state.active]);
+  for (const key of ["son", "dad"]) {
+    const tab = document.getElementById("tab-" + key);
+    tab.textContent = state.profiles[key].name;
+    tab.classList.toggle("active", state.active === key);
+  }
+  renderStats();
+  renderWeek();
+  renderGoals();
+  renderEntries();
+  drawChart();
+}
+
+document.getElementById("tab-son").addEventListener("click", () => { state.active = "son"; save(); render(); });
+document.getElementById("tab-dad").addEventListener("click", () => { state.active = "dad"; save(); render(); });
+for (const key of ["son", "dad"]) {
+  document.getElementById("tab-" + key).addEventListener("dblclick", () => {
+    const n = prompt("Profile name:", state.profiles[key].name);
+    if (n && n.trim()) { state.profiles[key].name = n.trim(); save(); render(); }
+  });
+}
+
+const fType = document.getElementById("fType");
+function syncForm() {
+  document.getElementById("wrapPuzzles").style.display = fType.value === "tactics" ? "" : "none";
+  document.getElementById("wrapGame").hidden = fType.value !== "game";
+}
+fType.addEventListener("change", syncForm);
+
+document.getElementById("entryForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const date = document.getElementById("fDate").value || todayStr();
+  if (date > todayStr()) { alert("The date can't be in the future."); return; }
+  const entry = {
+    id: uid(),
+    date,
+    type: fType.value,
+    minutes: Number(document.getElementById("fMinutes").value) || 0,
+    puzzles: fType.value === "tactics" ? (Number(document.getElementById("fPuzzles").value) || 0) : 0,
+    result: fType.value === "game" ? document.getElementById("fResult").value : null,
+    opp: fType.value === "game" ? (Number(document.getElementById("fOpp").value) || null) : null,
+    rating: Number(document.getElementById("fRating").value) || null,
+    notes: document.getElementById("fNotes").value.trim()
+  };
+  prof().entries.push(entry);
+  save(); render();
+  ev.target.reset();
+  document.getElementById("fDate").value = todayStr();
+  document.getElementById("fMinutes").value = 15;
+  syncForm();
+});
+
+document.getElementById("entriesWrap").addEventListener("click", ev => {
+  const id = ev.target.getAttribute("data-del");
+  if (!id) return;
+  prof().entries = prof().entries.filter(e => e.id !== id);
+  save(); render();
+});
+
+document.getElementById("goalForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const text = document.getElementById("goalText").value.trim();
+  if (!text) return;
+  prof().goals.push({ id: uid(), text, done: false });
+  save(); render();
+  ev.target.reset();
+});
+document.getElementById("goalList").addEventListener("change", ev => {
+  const id = ev.target.getAttribute("data-goal");
+  if (!id) return;
+  const g = prof().goals.find(g => g.id === id);
+  if (g) { g.done = ev.target.checked; save(); render(); }
+});
+document.getElementById("goalList").addEventListener("click", ev => {
+  const id = ev.target.getAttribute("data-delgoal");
+  if (!id) return;
+  prof().goals = prof().goals.filter(g => g.id !== id);
+  save(); render();
+});
+
+document.getElementById("exportBtn").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "chess-progress-" + todayStr() + ".json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+document.getElementById("importBtn").addEventListener("click", () => document.getElementById("importFile").click());
+document.getElementById("importFile").addEventListener("change", ev => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = normalize(JSON.parse(reader.result));
+      if (!parsed) throw new Error("bad file");
+      state = parsed;
+      save(); render();
+    } catch (e) { alert("Could not import: not a valid tracker file."); }
+  };
+  reader.readAsText(file);
+  ev.target.value = "";
+});
+document.getElementById("clearBtn").addEventListener("click", () => {
+  if (confirm("Delete ALL data for both profiles? This cannot be undone.")) {
+    state = seed(); save(); render();
+  }
+});
+window.addEventListener("resize", drawChart);
+
+document.getElementById("fDate").value = todayStr();
+document.getElementById("fDate").max = todayStr();
+syncForm();
+render();
+</script>
+</body>
+</html>
