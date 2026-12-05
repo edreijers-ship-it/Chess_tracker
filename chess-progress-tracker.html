@@ -113,7 +113,7 @@
     <div class="panel">
       <h2>This week vs plan</h2>
       <div id="weekPlan"></div>
-      <div class="plan-note">Suggested weekly rhythm: 5×15 min tactics, 2–3 games, 1 lesson/club, about 1 tournament per month.</div>
+      <div class="plan-note">Suggested weekly rhythm: 5×15 min tactics, 3 games, 1 lesson/club, about 1 tournament per month.</div>
     </div>
     <div class="panel">
       <h2>Goals</h2>
@@ -147,13 +147,41 @@ const TYPE_LABELS = { tactics: "Tactics", game: "Game", lesson: "Lesson", tourna
 function seed() {
   return { active: "son", profiles: { son: { name: "Son", entries: [], goals: [] }, dad: { name: "Dad", entries: [], goals: [] } } };
 }
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function posNum(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
+// Validate and clean data coming from localStorage or an imported file.
+// Returns a well-formed state object, or null if the data is not a tracker file.
+function normalize(raw) {
+  if (!raw || typeof raw !== "object" || !raw.profiles) return null;
+  const out = seed();
+  for (const key of ["son", "dad"]) {
+    const p = raw.profiles[key];
+    if (!p || typeof p !== "object") return null;
+    if (typeof p.name === "string" && p.name.trim()) out.profiles[key].name = p.name.trim().slice(0, 40);
+    out.profiles[key].entries = (Array.isArray(p.entries) ? p.entries : [])
+      .filter(e => e && typeof e === "object" && DATE_RE.test(e.date))
+      .map(e => ({
+        id: String(e.id || uid()),
+        date: e.date,
+        type: Object.prototype.hasOwnProperty.call(TYPE_LABELS, e.type) ? e.type : "other",
+        minutes: posNum(e.minutes) || 0,
+        puzzles: posNum(e.puzzles) || 0,
+        result: e.type === "game" ? (["win", "draw", "loss"].includes(e.result) ? e.result : "win") : null,
+        opp: posNum(e.opp),
+        rating: posNum(e.rating),
+        notes: typeof e.notes === "string" ? e.notes : ""
+      }));
+    out.profiles[key].goals = (Array.isArray(p.goals) ? p.goals : [])
+      .filter(g => g && typeof g === "object" && typeof g.text === "string")
+      .map(g => ({ id: String(g.id || uid()), text: g.text, done: !!g.done }));
+  }
+  out.active = raw.active === "dad" ? "dad" : "son";
+  return out;
+}
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const s = JSON.parse(raw);
-      if (s && s.profiles && s.profiles.son && s.profiles.dad) return s;
-    }
+    if (raw) { const s = normalize(JSON.parse(raw)); if (s) return s; }
   } catch (e) {}
   return seed();
 }
@@ -168,12 +196,16 @@ function todayStr() { return fmtDate(new Date()); }
 function shortDate(ds) { return new Date(ds + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }); }
 function daysAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return fmtDate(d); }
 
+// Oldest first. Entries on the same date keep the order they were logged in
+// (array order — Array.prototype.sort is stable).
+function chrono(list) { return [...list].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0); }
+// Entries from the last `days` calendar days, today included; future-dated entries excluded.
 function inRange(days) {
-  const from = daysAgo(days);
-  return prof().entries.filter(e => e.date >= from);
+  const from = daysAgo(days - 1), to = todayStr();
+  return prof().entries.filter(e => e.date >= from && e.date <= to);
 }
 function ratingNow() {
-  const withRating = prof().entries.filter(e => e.rating).sort((a, b) => (a.date + (a.id > b.id ? 1 : 0)) < (b.date + (b.id > a.id ? 1 : 0)) ? -1 : 1);
+  const withRating = chrono(prof().entries.filter(e => e.rating && e.date <= todayStr()));
   return withRating.length ? withRating[withRating.length - 1].rating : null;
 }
 function streak() {
@@ -233,7 +265,7 @@ function renderWeek() {
     ["Total minutes", w.minutes, 120]
   ];
   document.getElementById("weekPlan").innerHTML = rows.map(r =>
-    '<div class="plan-row"><span>' + esc(r[0]) + '</span><span class="' + (r[1] >= r[2] ? "ok" : "miss") + '">' + r[1] + " / " + r[2] + (r[1] >= r[2] ? " ✓" : "") + "</span></div>"
+    '<div class="plan-row"><span>' + esc(r[0]) + '</span><span class="' + (r[1] >= r[2] ? "ok" : "miss") + '">' + esc(r[1]) + " / " + esc(r[2]) + (r[1] >= r[2] ? " ✓" : "") + "</span></div>"
   ).join("");
 }
 
@@ -241,7 +273,7 @@ function renderGoals() {
   const list = document.getElementById("goalList");
   if (!prof().goals.length) { list.innerHTML = '<div class="empty">No goals yet — add small, process-focused ones.</div>'; return; }
   list.innerHTML = prof().goals.map(g =>
-    '<div class="goal' + (g.done ? " done" : "") + '"><input type="checkbox" data-goal="' + g.id + '"' + (g.done ? " checked" : "") + "><span>" + esc(g.text) + "</span><button class=\"del\" data-delgoal=\"" + g.id + '" title="Delete">✕</button></div>'
+    '<div class="goal' + (g.done ? " done" : "") + '"><input type="checkbox" data-goal="' + esc(g.id) + '"' + (g.done ? " checked" : "") + "><span>" + esc(g.text) + "</span><button class=\"del\" data-delgoal=\"" + esc(g.id) + '" title="Delete">✕</button></div>'
   ).join("");
 }
 
@@ -254,11 +286,11 @@ function details(e) {
 }
 function renderEntries() {
   const wrap = document.getElementById("entriesWrap");
-  const list = [...prof().entries].sort((a, b) => a.date === b.date ? (a.id < b.id ? 1 : -1) : (a.date < b.date ? 1 : -1));
+  const list = chrono(prof().entries).reverse();
   if (!list.length) { wrap.innerHTML = '<div class="empty">No entries yet. Log the first session above.</div>'; return; }
   wrap.innerHTML = "<table><thead><tr><th>Date</th><th>Activity</th><th>Details</th><th>Rating</th><th>Notes</th><th></th></tr></thead><tbody>" +
     list.map(e =>
-      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + "</td><td>" + esc(details(e)) + "</td><td>" + (e.rating || "") + "</td><td>" + esc(e.notes) + '</td><td><button class="del" data-del="' + e.id + '" title="Delete">✕</button></td></tr>'
+      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + "</td><td>" + esc(details(e)) + "</td><td>" + esc(e.rating || "") + "</td><td>" + esc(e.notes) + '</td><td><button class="del" data-del="' + esc(e.id) + '" title="Delete">✕</button></td></tr>'
     ).join("") + "</tbody></table>";
 }
 
@@ -271,7 +303,7 @@ function drawChart() {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const pts = prof().entries.filter(e => e.rating).sort((a, b) => a.date === b.date ? (a.id < b.id ? -1 : 1) : (a.date < b.date ? -1 : 1));
+  const pts = chrono(prof().entries.filter(e => e.rating));
   if (!pts.length) {
     ctx.fillStyle = "#6b7280"; ctx.font = "14px system-ui";
     ctx.fillText("Add entries with a rating to see the chart here.", 8, 28);
@@ -334,14 +366,16 @@ fType.addEventListener("change", syncForm);
 
 document.getElementById("entryForm").addEventListener("submit", ev => {
   ev.preventDefault();
+  const date = document.getElementById("fDate").value || todayStr();
+  if (date > todayStr()) { alert("The date can't be in the future."); return; }
   const entry = {
     id: uid(),
-    date: document.getElementById("fDate").value || todayStr(),
+    date,
     type: fType.value,
     minutes: Number(document.getElementById("fMinutes").value) || 0,
-    puzzles: Number(document.getElementById("fPuzzles").value) || 0,
-    result: document.getElementById("fResult").value,
-    opp: Number(document.getElementById("fOpp").value) || null,
+    puzzles: fType.value === "tactics" ? (Number(document.getElementById("fPuzzles").value) || 0) : 0,
+    result: fType.value === "game" ? document.getElementById("fResult").value : null,
+    opp: fType.value === "game" ? (Number(document.getElementById("fOpp").value) || null) : null,
     rating: Number(document.getElementById("fRating").value) || null,
     notes: document.getElementById("fNotes").value.trim()
   };
@@ -386,8 +420,10 @@ document.getElementById("exportBtn").addEventListener("click", () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "chess-progress-" + todayStr() + ".json";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 document.getElementById("importBtn").addEventListener("click", () => document.getElementById("importFile").click());
 document.getElementById("importFile").addEventListener("change", ev => {
@@ -396,10 +432,9 @@ document.getElementById("importFile").addEventListener("change", ev => {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const parsed = JSON.parse(reader.result);
-      if (!parsed.profiles || !parsed.profiles.son || !parsed.profiles.dad) throw new Error("bad file");
+      const parsed = normalize(JSON.parse(reader.result));
+      if (!parsed) throw new Error("bad file");
       state = parsed;
-      if (!state.profiles[state.active]) state.active = "son";
       save(); render();
     } catch (e) { alert("Could not import: not a valid tracker file."); }
   };
@@ -414,6 +449,7 @@ document.getElementById("clearBtn").addEventListener("click", () => {
 window.addEventListener("resize", drawChart);
 
 document.getElementById("fDate").value = todayStr();
+document.getElementById("fDate").max = todayStr();
 syncForm();
 render();
 </script>
