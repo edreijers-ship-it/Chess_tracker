@@ -50,6 +50,13 @@
   .goal-form button { border: 1px solid var(--border); background: var(--bg); border-radius: 8px; padding: 7px 12px; }
   details summary { cursor: pointer; font-weight: 600; font-size: 14px; }
   details ul { font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .sync { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+  .sync button { border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 5px 10px; font-size: 13px; }
+  .sync button.link { border: none; background: none; color: var(--muted); text-decoration: underline; padding: 5px 2px; }
+  .sync-status { color: var(--muted); }
+  .sync-status.ok { color: #059669; }
+  .sync-status.warn { color: #b45309; }
+  .sync-status.bad { color: #b91c1c; }
   .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 </style>
 </head>
@@ -60,6 +67,7 @@
     <button class="tab" id="tab-son" title="Double-click to rename"></button>
     <button class="tab" id="tab-dad" title="Double-click to rename"></button>
   </div>
+  <div class="sync" id="sync" hidden></div>
   <div class="actions">
     <button id="exportBtn">Export JSON</button>
     <button id="importBtn">Import JSON</button>
@@ -133,61 +141,37 @@
     <ul>
       <li>Pick a profile tab (you or your son), then log each session right after it happens.</li>
       <li>“Rating after session” is optional — fill it in whenever you have an official or platform rating; the chart uses only entries that have one.</li>
-      <li>All data is stored in this browser only (nothing is uploaded). Use Export JSON regularly to back up, and Import JSON to restore on another device.</li>
-      <li>Copy this single .html file to any phone or computer and open it in a browser — it works offline.</li>
+      <li>Data is stored in this browser. On the online version you can click “Connect Google Drive” to keep it in your own Google Drive and use it from any device (sign in with the same Google account everywhere).</li>
+      <li>Export JSON makes a backup file. Import JSON adds a backup's data to what is here (it doesn't undo newer changes).</li>
+      <li>You can also copy this single .html file to any computer and open it — it works offline, without Drive sync.</li>
       <li>Double-click a profile tab to rename it.</li>
     </ul>
   </details>
 </main>
 <script>
-const KEY = "chessProgress.v1";
+// ===== Configuration =====
+// Google OAuth client ID for Drive sync. Leave empty to disable sync.
+// See docs/GOOGLE_DRIVE_SETUP.md for how to create one.
+const GOOGLE_CLIENT_ID = "";
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_FILE_NAME = "chess-progress-data.json";
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
+const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
+
+const KEY_V1 = "chessProgress.v1";       // legacy data (kept untouched as a backup)
+const KEY = "chessProgress.v2";          // current data
+const ACTIVE_KEY = "chessProgress.active";
+const SYNC_KEY = "chessProgress.sync";
+const TOMBSTONE_DAYS = 90;
+const EPOCH = "1970-01-01T00:00:00.000Z";
+const MIGRATED = Date.UTC(2000, 0, 1);   // base time for records migrated from v1
+const PROFILE_IDS = ["son", "dad"];
+const DEFAULT_NAMES = { son: "Son", dad: "Dad" };
 const COLORS = { son: "#2563eb", dad: "#059669" };
 const TYPE_LABELS = { tactics: "Tactics", game: "Game", lesson: "Lesson", tournament: "Tournament", other: "Other" };
-
-function seed() {
-  return { active: "son", profiles: { son: { name: "Son", entries: [], goals: [] }, dad: { name: "Dad", entries: [], goals: [] } } };
-}
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-function posNum(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
-// Validate and clean data coming from localStorage or an imported file.
-// Returns a well-formed state object, or null if the data is not a tracker file.
-function normalize(raw) {
-  if (!raw || typeof raw !== "object" || !raw.profiles) return null;
-  const out = seed();
-  for (const key of ["son", "dad"]) {
-    const p = raw.profiles[key];
-    if (!p || typeof p !== "object") return null;
-    if (typeof p.name === "string" && p.name.trim()) out.profiles[key].name = p.name.trim().slice(0, 40);
-    out.profiles[key].entries = (Array.isArray(p.entries) ? p.entries : [])
-      .filter(e => e && typeof e === "object" && DATE_RE.test(e.date))
-      .map(e => ({
-        id: String(e.id || uid()),
-        date: e.date,
-        type: Object.prototype.hasOwnProperty.call(TYPE_LABELS, e.type) ? e.type : "other",
-        minutes: posNum(e.minutes) || 0,
-        puzzles: posNum(e.puzzles) || 0,
-        result: e.type === "game" ? (["win", "draw", "loss"].includes(e.result) ? e.result : "win") : null,
-        opp: posNum(e.opp),
-        rating: posNum(e.rating),
-        notes: typeof e.notes === "string" ? e.notes : ""
-      }));
-    out.profiles[key].goals = (Array.isArray(p.goals) ? p.goals : [])
-      .filter(g => g && typeof g === "object" && typeof g.text === "string")
-      .map(g => ({ id: String(g.id || uid()), text: g.text, done: !!g.done }));
-  }
-  out.active = raw.active === "dad" ? "dad" : "son";
-  return out;
-}
-function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) { const s = normalize(JSON.parse(raw)); if (s) return s; }
-  } catch (e) {}
-  return seed();
-}
-let state = load();
-function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
-function prof() { return state.profiles[state.active]; }
+
+// ===== Small helpers =====
 function uid() { return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()); }
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function pad2(n) { return String(n).padStart(2, "0"); }
@@ -195,21 +179,137 @@ function fmtDate(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-
 function todayStr() { return fmtDate(new Date()); }
 function shortDate(ds) { return new Date(ds + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }); }
 function daysAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return fmtDate(d); }
+function posNum(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
+function isoOr(v, fallback) { return typeof v === "string" && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : fallback; }
+let lastStamp = 0;
+// Monotonic timestamp, so two quick edits never share the same updatedAt.
+function stamp() { lastStamp = Math.max(Date.now(), lastStamp + 1); return new Date(lastStamp).toISOString(); }
 
-// Oldest first. Entries on the same date keep the order they were logged in
-// (array order — Array.prototype.sort is stable).
-function chrono(list) { return [...list].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0); }
+// ===== Data model (schema v2) =====
+// { schemaVersion: 2, profiles: [{id, name, updatedAt}], entries: [...], goals: [...] }
+// Every entry/goal has profileId, createdAt, updatedAt and, once deleted, deleted: true (tombstone).
+function emptyData() {
+  return { schemaVersion: 2, profiles: PROFILE_IDS.map(id => ({ id, name: DEFAULT_NAMES[id], updatedAt: EPOCH })), entries: [], goals: [] };
+}
+function cleanEntry(e, profileId, idx) {
+  if (!e || typeof e !== "object" || !DATE_RE.test(e.date)) return null;
+  const type = Object.prototype.hasOwnProperty.call(TYPE_LABELS, e.type) ? e.type : "other";
+  const createdAt = isoOr(e.createdAt, new Date(MIGRATED + idx).toISOString());
+  const out = {
+    id: String(e.id || uid()), profileId: String(profileId), date: e.date, type,
+    minutes: posNum(e.minutes) || 0,
+    puzzles: posNum(e.puzzles) || 0,
+    result: type === "game" ? (["win", "draw", "loss"].includes(e.result) ? e.result : "win") : null,
+    opp: posNum(e.opp),
+    rating: posNum(e.rating),
+    notes: typeof e.notes === "string" ? e.notes : "",
+    createdAt, updatedAt: isoOr(e.updatedAt, createdAt)
+  };
+  if (e.deleted) out.deleted = true;
+  return out;
+}
+function cleanGoal(g, profileId, idx) {
+  if (!g || typeof g !== "object" || typeof g.text !== "string") return null;
+  const createdAt = isoOr(g.createdAt, new Date(MIGRATED + idx).toISOString());
+  const out = { id: String(g.id || uid()), profileId: String(profileId), text: g.text, done: !!g.done, createdAt, updatedAt: isoOr(g.updatedAt, createdAt) };
+  if (g.deleted) out.deleted = true;
+  return out;
+}
+function cleanName(n, fallback) { return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : fallback; }
+// Validate data from localStorage, an imported file or Google Drive. Accepts v1 (migrated) and v2.
+// Returns clean v2 data, or null if it isn't tracker data.
+function normalize(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const out = emptyData();
+  if (raw.schemaVersion === 2) {
+    if (!Array.isArray(raw.profiles)) return null;
+    for (const p of raw.profiles) {
+      if (!p || typeof p !== "object" || typeof p.id !== "string") continue;
+      const rec = { id: p.id, name: cleanName(p.name, DEFAULT_NAMES[p.id] || p.id), updatedAt: isoOr(p.updatedAt, EPOCH) };
+      const i = out.profiles.findIndex(x => x.id === p.id);
+      if (i >= 0) out.profiles[i] = rec; else out.profiles.push(rec);
+    }
+    const hasProfile = r => r && typeof r.profileId === "string" && r.profileId;
+    out.entries = (Array.isArray(raw.entries) ? raw.entries : []).map((e, i) => hasProfile(e) ? cleanEntry(e, e.profileId, i) : null).filter(Boolean);
+    out.goals = (Array.isArray(raw.goals) ? raw.goals : []).map((g, i) => hasProfile(g) ? cleanGoal(g, g.profileId, i) : null).filter(Boolean);
+    return out;
+  }
+  // v1: { active, profiles: { son: {name, entries, goals}, dad: {...} } }
+  if (!raw.profiles || Array.isArray(raw.profiles)) return null;
+  for (const id of PROFILE_IDS) {
+    const p = raw.profiles[id];
+    if (!p || typeof p !== "object") return null;
+    const name = cleanName(p.name, DEFAULT_NAMES[id]);
+    // A custom v1 name must win over a fresh default on another device.
+    out.profiles.find(x => x.id === id).updatedAt = new Date(MIGRATED).toISOString();
+    out.profiles.find(x => x.id === id).name = name;
+    (Array.isArray(p.entries) ? p.entries : []).forEach((e, i) => { const c = cleanEntry(e, id, i); if (c) out.entries.push(c); });
+    (Array.isArray(p.goals) ? p.goals : []).forEach((g, i) => { const c = cleanGoal(g, id, i); if (c) out.goals.push(c); });
+  }
+  return out;
+}
+
+// ===== Merging (used by sync and import) =====
+// Per record: newest updatedAt wins; on a tie a delete wins; otherwise a stable choice.
+function newer(a, b) {
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt;
+  if (!!a.deleted !== !!b.deleted) return !!a.deleted;
+  return JSON.stringify(a) > JSON.stringify(b);
+}
+function mergeList(x, y) {
+  const m = new Map();
+  for (const r of [...x, ...y]) { const c = m.get(r.id); if (!c || newer(r, c)) m.set(r.id, r); }
+  return [...m.values()];
+}
+function purgeTombstones(d, now = Date.now()) {
+  const cutoff = new Date(now - TOMBSTONE_DAYS * 864e5).toISOString();
+  const keep = r => !(r.deleted && r.updatedAt < cutoff);
+  return { ...d, entries: d.entries.filter(keep), goals: d.goals.filter(keep) };
+}
+function mergeData(a, b) {
+  return purgeTombstones({ schemaVersion: 2, profiles: mergeList(a.profiles, b.profiles), entries: mergeList(a.entries, b.entries), goals: mergeList(a.goals, b.goals) });
+}
+
+// ===== Local storage layer =====
+const store = {
+  load() {
+    for (const key of [KEY, KEY_V1]) {
+      try { const raw = localStorage.getItem(key); if (raw) { const d = normalize(JSON.parse(raw)); if (d) return d; } } catch (e) {}
+    }
+    return emptyData();
+  },
+  save(d) { localStorage.setItem(KEY, JSON.stringify(d)); },
+  loadActive() {
+    let a = localStorage.getItem(ACTIVE_KEY);
+    if (!a) { try { a = JSON.parse(localStorage.getItem(KEY_V1) || "{}").active; } catch (e) {} }
+    return PROFILE_IDS.includes(a) ? a : "son";
+  },
+  saveActive(a) { localStorage.setItem(ACTIVE_KEY, a); }
+};
+
+let data = store.load();
+let active = store.loadActive();
+
+// ===== Queries =====
+function live(list) { return list.filter(r => !r.deleted); }
+function profile(id) { return data.profiles.find(p => p.id === id) || { id, name: DEFAULT_NAMES[id] || id }; }
+function myEntries() { return live(data.entries).filter(e => e.profileId === active); }
+function myGoals() { return live(data.goals).filter(g => g.profileId === active).sort((a, b) => a.createdAt < b.createdAt ? -1 : 1); }
+// Oldest first: by date, then by when the entry was logged.
+function chrono(list) {
+  return [...list].sort((a, b) => a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.createdAt !== b.createdAt ? (a.createdAt < b.createdAt ? -1 : 1) : (a.id < b.id ? -1 : 1));
+}
 // Entries from the last `days` calendar days, today included; future-dated entries excluded.
 function inRange(days) {
   const from = daysAgo(days - 1), to = todayStr();
-  return prof().entries.filter(e => e.date >= from && e.date <= to);
+  return myEntries().filter(e => e.date >= from && e.date <= to);
 }
 function ratingNow() {
-  const withRating = chrono(prof().entries.filter(e => e.rating && e.date <= todayStr()));
+  const withRating = chrono(myEntries().filter(e => e.rating && e.date <= todayStr()));
   return withRating.length ? withRating[withRating.length - 1].rating : null;
 }
 function streak() {
-  const days = new Set(prof().entries.map(e => e.date));
+  const days = new Set(myEntries().map(e => e.date));
   let s = 0;
   const d = new Date();
   if (!days.has(fmtDate(d))) d.setDate(d.getDate() - 1);
@@ -220,7 +320,7 @@ function weekStats() {
   const d = new Date();
   const ws = new Date(d); ws.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   const we = new Date(ws); we.setDate(ws.getDate() + 7);
-  const list = prof().entries.filter(e => e.date >= fmtDate(ws) && e.date < fmtDate(we));
+  const list = myEntries().filter(e => e.date >= fmtDate(ws) && e.date < fmtDate(we));
   return {
     tactics: list.filter(e => e.type === "tactics").length,
     games: list.filter(e => e.type === "game").length,
@@ -231,12 +331,30 @@ function weekStats() {
 }
 function gameRecord() {
   const g = inRange(30).filter(e => e.type === "game");
-  const w = g.filter(e => e.result === "win").length;
-  const d = g.filter(e => e.result === "draw").length;
-  const l = g.filter(e => e.result === "loss").length;
-  return { w, d, l, total: g.length };
+  return { w: g.filter(e => e.result === "win").length, d: g.filter(e => e.result === "draw").length, l: g.filter(e => e.result === "loss").length, total: g.length };
 }
 
+// ===== Changes =====
+// Every change goes through commit(): save locally, re-render, and queue a Drive sync.
+function commit() { data = purgeTombstones(data); store.save(data); render(); scheduleSync(); }
+function addEntry(fields) { const t = stamp(); data.entries.push({ ...fields, id: uid(), profileId: active, createdAt: t, updatedAt: t }); commit(); }
+function addGoal(text) { const t = stamp(); data.goals.push({ id: uid(), profileId: active, text, done: false, createdAt: t, updatedAt: t }); commit(); }
+function updateRecord(list, id, changes) { const r = list.find(x => x.id === id); if (r) { Object.assign(r, changes, { updatedAt: stamp() }); commit(); } }
+function removeRecord(list, id) { updateRecord(list, id, { deleted: true }); }
+function renameProfile(id, name) {
+  let p = data.profiles.find(x => x.id === id);
+  if (!p) { p = { id }; data.profiles.push(p); }
+  p.name = name; p.updatedAt = stamp(); commit();
+}
+// Reset deletes everything for both profiles (as tombstones, so the reset also reaches other devices).
+function resetAll() {
+  const t = stamp();
+  for (const r of [...data.entries, ...data.goals]) if (!r.deleted) { r.deleted = true; r.updatedAt = t; }
+  for (const p of data.profiles) { p.name = DEFAULT_NAMES[p.id] || p.id; p.updatedAt = t; }
+  commit();
+}
+
+// ===== Rendering =====
 function renderStats() {
   const r30 = inRange(30);
   const games = gameRecord();
@@ -271,9 +389,10 @@ function renderWeek() {
 
 function renderGoals() {
   const list = document.getElementById("goalList");
-  if (!prof().goals.length) { list.innerHTML = '<div class="empty">No goals yet — add small, process-focused ones.</div>'; return; }
-  list.innerHTML = prof().goals.map(g =>
-    '<div class="goal' + (g.done ? " done" : "") + '"><input type="checkbox" data-goal="' + esc(g.id) + '"' + (g.done ? " checked" : "") + "><span>" + esc(g.text) + "</span><button class=\"del\" data-delgoal=\"" + esc(g.id) + '" title="Delete">✕</button></div>'
+  const goals = myGoals();
+  if (!goals.length) { list.innerHTML = '<div class="empty">No goals yet — add small, process-focused ones.</div>'; return; }
+  list.innerHTML = goals.map(g =>
+    '<div class="goal' + (g.done ? " done" : "") + '"><input type="checkbox" data-goal="' + esc(g.id) + '"' + (g.done ? " checked" : "") + "><span>" + esc(g.text) + '</span><button class="del" data-delgoal="' + esc(g.id) + '" title="Delete">✕</button></div>'
   ).join("");
 }
 
@@ -286,7 +405,7 @@ function details(e) {
 }
 function renderEntries() {
   const wrap = document.getElementById("entriesWrap");
-  const list = chrono(prof().entries).reverse();
+  const list = chrono(myEntries()).reverse();
   if (!list.length) { wrap.innerHTML = '<div class="empty">No entries yet. Log the first session above.</div>'; return; }
   wrap.innerHTML = "<table><thead><tr><th>Date</th><th>Activity</th><th>Details</th><th>Rating</th><th>Notes</th><th></th></tr></thead><tbody>" +
     list.map(e =>
@@ -303,7 +422,7 @@ function drawChart() {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const pts = chrono(prof().entries.filter(e => e.rating));
+  const pts = chrono(myEntries().filter(e => e.rating));
   if (!pts.length) {
     ctx.fillStyle = "#6b7280"; ctx.font = "14px system-ui";
     ctx.fillText("Add entries with a rating to see the chart here.", 8, 28);
@@ -335,25 +454,164 @@ function drawChart() {
 }
 
 function render() {
-  document.body.style.setProperty("--accent", COLORS[state.active]);
-  for (const key of ["son", "dad"]) {
+  document.body.style.setProperty("--accent", COLORS[active]);
+  for (const key of PROFILE_IDS) {
     const tab = document.getElementById("tab-" + key);
-    tab.textContent = state.profiles[key].name;
-    tab.classList.toggle("active", state.active === key);
+    tab.textContent = profile(key).name;
+    tab.classList.toggle("active", active === key);
   }
   renderStats();
   renderWeek();
   renderGoals();
   renderEntries();
   drawChart();
+  renderSync();
 }
 
-document.getElementById("tab-son").addEventListener("click", () => { state.active = "son"; save(); render(); });
-document.getElementById("tab-dad").addEventListener("click", () => { state.active = "dad"; save(); render(); });
-for (const key of ["son", "dad"]) {
-  document.getElementById("tab-" + key).addEventListener("dblclick", () => {
-    const n = prompt("Profile name:", state.profiles[key].name);
-    if (n && n.trim()) { state.profiles[key].name = n.trim(); save(); render(); }
+// ===== Google Drive sync =====
+// Signs in with Google Identity Services in the browser (no server) and keeps one JSON file
+// in the user's Drive. Scope drive.file: the app can only see files it created itself.
+let syncCfg = loadSyncCfg();
+let syncState = { status: "off", message: "", busy: false, again: false, timer: null };
+let tokenClient = null;
+let pendingSignIn = null;
+
+function loadSyncCfg() {
+  try { return Object.assign({ enabled: false, fileId: null, lastSync: null, token: null, tokenExp: 0 }, JSON.parse(localStorage.getItem(SYNC_KEY) || "{}")); }
+  catch (e) { return { enabled: false, fileId: null, lastSync: null, token: null, tokenExp: 0 }; }
+}
+function saveSyncCfg() { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); }
+function syncAvailable() { return !!GOOGLE_CLIENT_ID && typeof location !== "undefined" && location.protocol === "https:"; }
+function tokenValid() { return !!syncCfg.token && Date.now() < syncCfg.tokenExp; }
+function setSync(status, message) { syncState.status = status; syncState.message = message || ""; renderSync(); }
+
+class AuthError extends Error {}
+async function driveFetch(url, opts = {}) {
+  const res = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + syncCfg.token } });
+  if (res.status === 401) { syncCfg.token = null; saveSyncCfg(); throw new AuthError("Signed out"); }
+  if (!res.ok) throw new Error("Google Drive error " + res.status);
+  return res;
+}
+async function findDriveFile() {
+  if (syncCfg.fileId) {
+    try {
+      const r = await driveFetch(DRIVE_API + "/files/" + encodeURIComponent(syncCfg.fileId) + "?fields=id,trashed");
+      const f = await r.json();
+      if (!f.trashed) return f.id;
+    } catch (e) { if (e instanceof AuthError) throw e; }
+  }
+  const q = encodeURIComponent("name='" + DRIVE_FILE_NAME + "' and trashed=false");
+  const r = await driveFetch(DRIVE_API + "/files?q=" + q + "&spaces=drive&orderBy=modifiedTime%20desc&fields=files(id)");
+  const files = (await r.json()).files || [];
+  return files.length ? files[0].id : null;
+}
+async function readDriveFile(id) {
+  const r = await driveFetch(DRIVE_API + "/files/" + encodeURIComponent(id) + "?alt=media");
+  const d = normalize(JSON.parse(await r.text()));
+  if (!d) throw new Error("The file in Google Drive isn't a valid tracker file");
+  return d;
+}
+async function writeDriveFile(id, content) {
+  if (id) {
+    await driveFetch(DRIVE_UPLOAD + "/files/" + encodeURIComponent(id) + "?uploadType=media", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: content });
+    return id;
+  }
+  const boundary = "chesstracker" + Date.now();
+  const meta = { name: DRIVE_FILE_NAME, mimeType: "application/json", description: "Chess Progress Tracker data" };
+  const body = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) +
+    "\r\n--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + content + "\r\n--" + boundary + "--";
+  const r = await driveFetch(DRIVE_UPLOAD + "/files?uploadType=multipart&fields=id", { method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + boundary }, body });
+  return (await r.json()).id;
+}
+// Pull the Drive copy, merge with local data (newest change wins per record), save locally, push back.
+async function syncNow() {
+  if (!syncCfg.enabled) return;
+  if (!tokenValid()) { setSync("signin"); return; }
+  if (syncState.busy) { syncState.again = true; return; }
+  syncState.busy = true; setSync("syncing");
+  try {
+    const id = await findDriveFile();
+    if (id) {
+      const remote = await readDriveFile(id);
+      data = mergeData(remote, data);
+      store.save(data); render();
+    }
+    syncCfg.fileId = await writeDriveFile(id, JSON.stringify(data));
+    syncCfg.lastSync = new Date().toISOString(); saveSyncCfg();
+    setSync("ok");
+  } catch (e) {
+    setSync(e instanceof AuthError ? "signin" : "error", e.message);
+  } finally {
+    syncState.busy = false;
+    if (syncState.again) { syncState.again = false; scheduleSync(); }
+  }
+}
+function scheduleSync() {
+  if (!syncCfg.enabled || !tokenValid()) { if (syncCfg.enabled) setSync("signin"); return; }
+  clearTimeout(syncState.timer);
+  syncState.timer = setTimeout(syncNow, 2000);
+}
+function initGoogle() {
+  if (!syncAvailable() || tokenClient) return;
+  const s = document.createElement("script");
+  s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+  s.onload = () => {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID, scope: DRIVE_SCOPE,
+      callback: r => {
+        if (r.error) { setSync("error", "Sign-in failed: " + r.error); return; }
+        syncCfg.token = r.access_token;
+        syncCfg.tokenExp = Date.now() + ((Number(r.expires_in) || 3600) - 60) * 1000;
+        syncCfg.enabled = true; saveSyncCfg();
+        syncNow();
+      },
+      error_callback: e => setSync(syncCfg.enabled ? "signin" : "off", e && e.type === "popup_closed" ? "" : "Sign-in was not completed")
+    });
+    renderSync();
+  };
+  s.onerror = () => setSync("error", "Couldn't load Google sign-in (offline?)");
+  document.head.appendChild(s);
+}
+// Must run directly from a click so the browser allows the Google popup.
+function signIn() {
+  if (!tokenClient) { setSync("error", "Google sign-in is still loading, try again in a moment"); return; }
+  tokenClient.requestAccessToken({ prompt: syncCfg.enabled ? "" : "consent" });
+}
+function disconnect() {
+  if (!confirm("Stop syncing with Google Drive on this device? Your data stays here and in Drive.")) return;
+  if (syncCfg.token && window.google) { try { google.accounts.oauth2.revoke(syncCfg.token, () => {}); } catch (e) {} }
+  syncCfg = { enabled: false, fileId: null, lastSync: null, token: null, tokenExp: 0 }; saveSyncCfg();
+  setSync("off");
+}
+function renderSync() {
+  const box = document.getElementById("sync");
+  if (!box) return;
+  if (!syncAvailable()) { box.hidden = true; return; }
+  box.hidden = false;
+  const last = syncCfg.lastSync ? new Date(syncCfg.lastSync).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null;
+  let text, btn = "", cls = "";
+  if (!syncCfg.enabled) { text = "Not synced"; btn = '<button data-sync="signin">Connect Google Drive</button>'; }
+  else if (syncState.status === "syncing") { text = "Syncing…"; }
+  else if (syncState.status === "error") { text = "Sync error" + (syncState.message ? ": " + syncState.message : ""); cls = "bad"; btn = '<button data-sync="retry">Retry</button>'; }
+  else if (!tokenValid() || syncState.status === "signin") { text = "Sign in to sync" + (last ? " (last " + last + ")" : ""); cls = "warn"; btn = '<button data-sync="signin">Sync</button>'; }
+  else { text = "Synced" + (last ? " " + last : ""); cls = "ok"; btn = '<button data-sync="retry">Sync now</button>'; }
+  if (syncCfg.enabled) btn += '<button data-sync="disconnect" class="link" title="Stop syncing on this device">Disconnect</button>';
+  box.innerHTML = '<span class="sync-status ' + cls + '" title="Google Drive sync">☁ ' + esc(text) + "</span>" + btn;
+}
+document.getElementById("sync").addEventListener("click", ev => {
+  const a = ev.target.getAttribute("data-sync");
+  if (a === "signin") signIn();
+  else if (a === "retry") { if (tokenValid()) syncNow(); else signIn(); }
+  else if (a === "disconnect") disconnect();
+});
+
+// ===== Event wiring =====
+for (const key of PROFILE_IDS) {
+  const tab = document.getElementById("tab-" + key);
+  tab.addEventListener("click", () => { active = key; store.saveActive(active); render(); });
+  tab.addEventListener("dblclick", () => {
+    const n = prompt("Profile name:", profile(key).name);
+    if (n && n.trim()) renameProfile(key, n.trim().slice(0, 40));
   });
 }
 
@@ -368,8 +626,7 @@ document.getElementById("entryForm").addEventListener("submit", ev => {
   ev.preventDefault();
   const date = document.getElementById("fDate").value || todayStr();
   if (date > todayStr()) { alert("The date can't be in the future."); return; }
-  const entry = {
-    id: uid(),
+  addEntry({
     date,
     type: fType.value,
     minutes: Number(document.getElementById("fMinutes").value) || 0,
@@ -378,9 +635,7 @@ document.getElementById("entryForm").addEventListener("submit", ev => {
     opp: fType.value === "game" ? (Number(document.getElementById("fOpp").value) || null) : null,
     rating: Number(document.getElementById("fRating").value) || null,
     notes: document.getElementById("fNotes").value.trim()
-  };
-  prof().entries.push(entry);
-  save(); render();
+  });
   ev.target.reset();
   document.getElementById("fDate").value = todayStr();
   document.getElementById("fMinutes").value = 15;
@@ -389,34 +644,27 @@ document.getElementById("entryForm").addEventListener("submit", ev => {
 
 document.getElementById("entriesWrap").addEventListener("click", ev => {
   const id = ev.target.getAttribute("data-del");
-  if (!id) return;
-  prof().entries = prof().entries.filter(e => e.id !== id);
-  save(); render();
+  if (id) removeRecord(data.entries, id);
 });
 
 document.getElementById("goalForm").addEventListener("submit", ev => {
   ev.preventDefault();
   const text = document.getElementById("goalText").value.trim();
   if (!text) return;
-  prof().goals.push({ id: uid(), text, done: false });
-  save(); render();
+  addGoal(text);
   ev.target.reset();
 });
 document.getElementById("goalList").addEventListener("change", ev => {
   const id = ev.target.getAttribute("data-goal");
-  if (!id) return;
-  const g = prof().goals.find(g => g.id === id);
-  if (g) { g.done = ev.target.checked; save(); render(); }
+  if (id) updateRecord(data.goals, id, { done: ev.target.checked });
 });
 document.getElementById("goalList").addEventListener("click", ev => {
   const id = ev.target.getAttribute("data-delgoal");
-  if (!id) return;
-  prof().goals = prof().goals.filter(g => g.id !== id);
-  save(); render();
+  if (id) removeRecord(data.goals, id);
 });
 
 document.getElementById("exportBtn").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "chess-progress-" + todayStr() + ".json";
@@ -434,24 +682,29 @@ document.getElementById("importFile").addEventListener("change", ev => {
     try {
       const parsed = normalize(JSON.parse(reader.result));
       if (!parsed) throw new Error("bad file");
-      state = parsed;
-      save(); render();
+      // Import adds what the backup has; newer changes already made here are kept.
+      data = mergeData(data, parsed);
+      commit();
     } catch (e) { alert("Could not import: not a valid tracker file."); }
   };
   reader.readAsText(file);
   ev.target.value = "";
 });
 document.getElementById("clearBtn").addEventListener("click", () => {
-  if (confirm("Delete ALL data for both profiles? This cannot be undone.")) {
-    state = seed(); save(); render();
-  }
+  const msg = "Delete ALL data for both profiles?" + (syncCfg.enabled ? " This also deletes it from Google Drive on the next sync." : "") + " This cannot be undone.";
+  if (confirm(msg)) resetAll();
 });
 window.addEventListener("resize", drawChart);
+window.addEventListener("online", () => { if (syncCfg.enabled && tokenValid()) syncNow(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && syncCfg.enabled && tokenValid()) syncNow(); });
 
 document.getElementById("fDate").value = todayStr();
 document.getElementById("fDate").max = todayStr();
 syncForm();
+store.save(data);
 render();
+initGoogle();
+if (syncCfg.enabled) { if (tokenValid()) syncNow(); else setSync("signin"); }
 </script>
 </body>
 </html>

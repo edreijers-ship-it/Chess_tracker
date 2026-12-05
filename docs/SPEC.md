@@ -2,7 +2,7 @@
 
 Living reference for developing the app. Update this file in the same pull request as any change that alters behaviour, data format or scope.
 
-- **Status:** v1.1 (single-file offline app, bug-fix release). Next: Phase 2, Google Drive sync.
+- **Status:** v2.0 (schema v2 + Google Drive sync). Next: finish Phase 2 hosting/installable app, then Phase 3.
 - **Owner:** edreijers-ship-it
 - **Main file:** `chess-progress-tracker.html`
 
@@ -30,11 +30,12 @@ Help a parent and child (two players) build a steady chess training habit and se
 
 Today there are exactly two fixed profiles, internally `son` and `dad`, with display names the user can rename.
 
-## 3. Current features (v1.1)
+## 3. Current features (v2.0)
 
 ### 3.1 Profiles
 - Two tabs in the header. Clicking one switches the active profile; its accent colour changes the UI (son blue `#2563eb`, dad green `#059669`).
 - Double-click a tab to rename (max 40 characters).
+- The selected tab is a per-device setting (`chessProgress.active`), not synced.
 
 ### 3.2 Log activity
 Fields:
@@ -77,82 +78,102 @@ A tick appears when the target is met.
 Free-text goals per profile; tick to complete, ✕ to delete.
 
 ### 3.7 History
-Table of all entries, newest first. Entries on the same date appear in reverse logging order. ✕ deletes an entry immediately.
+Table of all entries, newest first. Entries on the same date appear in reverse logging order (`createdAt`). ✕ deletes an entry immediately (kept as a tombstone, see 4.2).
 
 ### 3.8 Backup
-- **Export JSON:** downloads `chess-progress-YYYY-MM-DD.json` with the full state.
-- **Import JSON:** replaces all data with the file's contents after validation (see 4.3). Invalid files show an error and change nothing.
-- **Reset all:** after confirmation, deletes all data for both profiles.
+- **Export JSON:** downloads `chess-progress-YYYY-MM-DD.json` with the full v2 data (tombstones included).
+- **Import JSON:** accepts v1 or v2 files, validates them (see 4.3) and **merges** them into the current data with the sync merge rule (4.4). It adds what the backup has but doesn't undo newer changes. Invalid files show an error and change nothing.
+- **Reset all:** after confirmation, deletes all data for both profiles and resets the names. Done with tombstones, so with sync on it also clears the other devices.
+
+### 3.9 Google Drive sync
+Setup guide: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
+
+- Shown only when `GOOGLE_CLIENT_ID` is set and the page is served over `https://`. Opened as a local file the app works without sync.
+- Header shows status and one action: *Not synced → Connect Google Drive*, *Syncing…*, *Synced HH:MM → Sync now*, *Sign in to sync → Sync*, *Sync error → Retry*, plus *Disconnect*.
+- Sign-in with Google Identity Services token client, in the browser, no server. Scope `drive.file`. Access token (~1 h) kept in localStorage (`chessProgress.sync`) with its expiry; after expiry the user clicks once to renew (browsers only allow the Google popup from a click).
+- One file, `chess-progress-data.json`, in the root of the user's Drive. Its id is remembered; if it's gone, the app searches by name, otherwise creates it.
+- Sync = read Drive file → merge with local (4.4) → save locally and re-render → write merged data back. Runs on page open, ~2 s after each change (debounced), on returning to the tab, on coming back online, and on *Sync now*. Only one sync runs at a time; a change during a sync queues another.
+- If the Drive file can't be read as tracker data, sync stops with an error and **never overwrites it**.
+- All devices must sign in with the same Google account (with `drive.file`, a file shared from another account isn't visible to the app).
+- *Disconnect* revokes the token and stops syncing on that device; data stays on the device and in Drive.
 
 ## 4. Data model
 
 ### 4.1 Storage
-- `localStorage` key `chessProgress.v1`. The whole state is saved as JSON after every change.
-- Data belongs to one browser and one file location (for `file://` pages, moving the file can make the data appear lost). Backups are the user's responsibility today.
+All reads/writes go through the `store` object (`load`, `save`, `loadActive`, `saveActive`); every change goes through `commit()` (purge old tombstones → save → render → schedule sync).
 
-### 4.2 Schema
+| localStorage key | Contents | Synced |
+|---|---|---|
+| `chessProgress.v2` | All data, schema v2 | yes (Drive file) |
+| `chessProgress.v1` | Legacy v1 data, read once for migration and left untouched as a backup | no |
+| `chessProgress.active` | Selected profile tab | no |
+| `chessProgress.sync` | Sync settings: enabled, Drive file id, last sync, access token + expiry | no |
+
+Each browser and each address (`file://` path or website) has its own storage. Use Export/Import, or Drive sync, to move data.
+
+### 4.2 Schema (v2)
 
 ```jsonc
 {
-  "active": "son",                       // "son" | "dad"
-  "profiles": {
-    "son": {
-      "name": "Son",                     // string, ≤ 40 chars
-      "entries": [
-        {
-          "id": "uuid",                  // string, unique within profile
-          "date": "2026-12-05",          // YYYY-MM-DD, local date
-          "type": "game",                // tactics | game | lesson | tournament | other
-          "minutes": 30,                 // number ≥ 0
-          "puzzles": 0,                  // number ≥ 0 (tactics only)
-          "result": "win",               // win | draw | loss for games, else null
-          "opp": 1400,                   // number or null (games only)
-          "rating": 1350,                // number or null
-          "notes": ""                    // string
-        }
-      ],
-      "goals": [
-        { "id": "uuid", "text": "…", "done": false }
-      ]
-    },
-    "dad": { /* same shape */ }
-  }
+  "schemaVersion": 2,
+  "profiles": [
+    { "id": "son", "name": "Son", "updatedAt": "2026-12-05T20:00:00.000Z" },
+    { "id": "dad", "name": "Dad", "updatedAt": "1970-01-01T00:00:00.000Z" }
+  ],
+  "entries": [
+    {
+      "id": "uuid",                      // unique
+      "profileId": "son",
+      "date": "2026-12-05",              // YYYY-MM-DD, local date
+      "type": "game",                    // tactics | game | lesson | tournament | other
+      "minutes": 30,                     // number ≥ 0
+      "puzzles": 0,                      // number ≥ 0 (tactics only)
+      "result": "win",                   // win | draw | loss for games, else null
+      "opp": 1400,                       // number or null (games only)
+      "rating": 1350,                    // number or null
+      "notes": "",
+      "createdAt": "ISO time",           // when logged; orders same-day entries
+      "updatedAt": "ISO time",           // last change; used by merge
+      "deleted": true                    // only on tombstones
+    }
+  ],
+  "goals": [
+    { "id": "uuid", "profileId": "son", "text": "…", "done": false, "createdAt": "…", "updatedAt": "…" }
+  ]
 }
 ```
 
-**Ordering rule:** the `entries` array is kept in the order entries were logged. Any chronological view sorts by `date` with a stable sort, so entries on the same date keep their logging order. Never sort by `id` (ids are random).
+- **Ordering:** chronological views sort by `date`, then `createdAt`, then `id`.
+- **Timestamps** come from `stamp()`, which never returns the same value twice on a device.
+- **Tombstones:** deleting sets `deleted: true` and a new `updatedAt`; the record is hidden everywhere. Tombstones older than 90 days are purged. (A device offline for more than 90 days could bring a deleted record back; accepted.)
+- **Profiles:** `son` and `dad` always exist; other ids are kept but not shown yet (ready for "any number of profiles").
 
-### 4.3 Validation (`normalize()`)
-Used both on load and on import. A file is rejected if it has no `profiles.son` and `profiles.dad` objects. Otherwise:
-- Missing `entries` / `goals` lists become empty lists.
-- Entries without a valid `YYYY-MM-DD` date are dropped.
-- Unknown activity types become `other`.
-- Numbers are coerced; invalid or non-positive values become `0` or `null`.
-- Goals without text are dropped.
+### 4.3 Validation and migration (`normalize()`)
+Used on load, import and every Drive read. Returns clean v2 data or `null` (rejected).
+- **v2** (`schemaVersion: 2`): needs a `profiles` array. Missing lists become empty; entries/goals without a `profileId` are dropped.
+- **v1** (`profiles.son` and `profiles.dad` objects): migrated. Entries/goals get `profileId`; `createdAt`/`updatedAt` = 2000-01-01 + their position in the old list (keeps logging order); custom profile names get a 2000-01-01 `updatedAt` so they win over a new device's defaults. Migration is deterministic, so two devices migrating the same data produce identical records.
+- Both: entries without a valid `YYYY-MM-DD` date are dropped, unknown activity types become `other`, numbers are coerced (invalid → `0`/`null`), goals without text are dropped, names are trimmed to 40 chars.
 
-### 4.4 Planned schema v2 (Phase 2, for sync)
-Needed so two devices can edit offline and be merged safely:
-- Top level: `schemaVersion: 2`, `updatedAt` (ISO time).
-- Each entry, goal and profile gets `updatedAt` (ISO time of last change).
-- Deleting keeps a tombstone (`deleted: true`, `updatedAt`) instead of removing the record, so a delete on one device isn't undone by another. Tombstones older than 90 days can be purged.
-- Entries get `createdAt`; chronological ordering becomes `date`, then `createdAt` (array order is not reliable after a merge).
-- Profiles move from fixed `son`/`dad` keys to a list with ids, so later "any number of profiles" doesn't need another migration. Existing `son`/`dad` become profiles with those ids.
-- v1 data and v1 backups are migrated automatically on load/import.
+### 4.4 Merge rule (`mergeData()`)
+Used by sync and import. For profiles, entries and goals separately: union by `id`; when both sides have a record, the one with the later `updatedAt` wins; on an exact tie a tombstone wins, otherwise a deterministic choice. Result is the same whichever side is passed first. Old tombstones are purged afterwards.
 
 ### 4.5 Schema changes
-- Adding optional fields: keep key `chessProgress.v1`, give the field a default in `normalize()`.
-- Breaking changes: introduce `chessProgress.v2`, migrate from v1 on first load, keep importing v1 backups.
+- Adding optional fields: keep `schemaVersion: 2` and key `chessProgress.v2`; give the field a default in `normalize()` and make sure the merge still works when one side lacks it.
+- Breaking changes: introduce schema 3 / `chessProgress.v3`, migrate on load, and keep importing v1 and v2 backups. Old app versions must not overwrite a newer Drive file: bump the schema only together with a version check in sync.
 
 ## 5. Technical design
 
 - One self-contained HTML file: inline CSS and vanilla JavaScript, no dependencies, no build.
-- The UI is fully re-rendered from `state` after every change (`render()`).
+- The UI is fully re-rendered from `data` and `active` after every change (`render()`).
+- Code sections in the script: configuration → helpers → data model (`normalize`) → merging → storage layer (`store`) → queries → changes (`commit`) → rendering → Google Drive sync → event wiring.
+- External code: only Google's sign-in script (`accounts.google.com/gsi/client`), loaded only when sync is available.
+- `index.html` redirects to `chess-progress-tracker.html` so the hosted site root works.
 - All user- or file-supplied text placed into HTML must go through `esc()`.
 - Chart is drawn on `<canvas>` and redrawn on window resize.
 - Supported browsers: current Chrome, Edge, Firefox and Safari (desktop and mobile).
 
 ### Tests and CI
-- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, import validation, escaping).
+- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
 - Run locally: `node --test tests/*.test.js` (Node 18+).
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests on every push and pull request to `main`.
 - Every bug fix should add a test that fails before the fix.
@@ -165,7 +186,9 @@ Needed so two devices can edit offline and be merged safely:
 - One rating line mixes all rating types (blitz, rapid, puzzle, FIDE…).
 - Chart x-axis is by entry, not by date; it shows one player at a time.
 - Weekly targets are fixed in code.
-- Data can be lost if the browser clears storage (for example iOS Safari after a period of not opening the page) or the file is moved. Data is only on one device. (Addressed by Phase 2.)
+- Without Drive sync, data can be lost if the browser clears storage (for example iOS Safari after a period of not opening the page) or the file is moved.
+- Drive sign-in lasts about an hour, then needs one click to renew.
+- Two devices syncing at the exact same moment can still overwrite each other's latest change (no locking in the Drive API); the next sync from the other device restores it only if that device still has it.
 
 ## 7. Roadmap
 
@@ -174,17 +197,10 @@ Priorities are suggestions; reorder as needed.
 ### Phase 2 — Google Drive sync (data available from any device)
 Placed before the usability work because it changes core parts of the app: where it runs, how data is stored, and the data model. Building the Phase 3 features on the current model would mean migrating them again.
 
-1. **Host on GitHub Pages** (`https://edreijers-ship-it.github.io/…`). Required: Google sign-in only works from an `https://` address, not from a double-clicked file. The downloadable single file keeps working offline without sync.
-2. **Storage layer:** move all reads/writes behind one module (`loadLocal`, `saveLocal`, `pull`, `push`) so the UI no longer touches `localStorage` directly.
-3. **Schema v2** with change times, tombstones and profile ids (see 4.4), plus automatic migration from v1 and tests for it.
-4. **Google Drive sync:**
-   - Sign in with Google Identity Services in the browser; no server.
-   - Scope `drive.file` (the app can only see files it created; non-sensitive scope).
-   - Data stored as one JSON file, `chess-progress-data.json`, in a "Chess Tracker" folder in the user's Drive, so it's visible and can be downloaded or restored by hand.
-   - localStorage stays as the offline copy. Sync on open, after each change (debounced), and on a "Sync now" button.
-   - Merge rule: per record, newest `updatedAt` wins; tombstones win over older edits. Never overwrite the Drive file with a blind replace.
-   - Status shown in the header: signed in as, last synced, offline / error.
-   - One-time setup by the owner: a Google Cloud project with the Drive API enabled and an OAuth client ID whose authorized origin is the GitHub Pages address. Each family member signs in with the Google account that owns the file (or the file is shared with them).
+1. ✅ **Storage layer** (`store`, `commit()`), see 4.1.
+2. ✅ **Schema v2** with change times, tombstones and profile ids, automatic migration from v1, tests (4.2–4.4).
+3. ✅ **Google Drive sync** (3.9).
+4. ⏳ **Hosting + Google client ID** (owner setup, see GOOGLE_DRIVE_SETUP.md): host at an `https://` address (GitHub Pages needs a public repo on the free plan; Cloudflare Pages / Netlify work with a private repo), then set `GOOGLE_CLIENT_ID`.
 5. **Installable app:** web app manifest and service worker, so it installs on phones and works offline (moved here from the old Phase 4, since hosting happens in this phase).
 
 ### Phase 3 — Usability
@@ -214,6 +230,8 @@ Placed before the usability work because it changes core parts of the app: where
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **v2.0 (2026-12):** Schema v2 with automatic v1 migration; storage layer; Google Drive sync (needs one-time setup); import now merges instead of replacing; reset propagates through sync; `index.html` for hosting; tests for migration, merge and sync.
 
 - **Roadmap update (2026-12):** Google Drive sync added as Phase 2, ahead of usability, because it changes hosting, storage and the data model. Hosting/installable app moved into Phase 2. Planned schema v2 documented (4.4).
 
