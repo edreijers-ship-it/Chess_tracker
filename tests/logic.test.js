@@ -12,7 +12,7 @@ const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 function fakeEl() {
   return {
     value: "", innerHTML: "", textContent: "", hidden: false, style: { setProperty() {} }, max: "",
-    classList: { toggle() {} }, addEventListener() {}, getAttribute() { return null; }, appendChild() {},
+    classList: { toggle() {} }, addEventListener() {}, getAttribute() { return null; }, appendChild() {}, reset() {}, scrollIntoView() {},
     getContext: () => new Proxy({}, { get: () => () => {} }), clientWidth: 600
   };
 }
@@ -22,6 +22,7 @@ function sandbox(opts = {}) {
   const store = {};
   if (opts.v1) store["chessProgress.v1"] = JSON.stringify(opts.v1);
   if (opts.v2) store["chessProgress.v2"] = JSON.stringify(opts.v2);
+  if (opts.backup) store["chessProgress.backup"] = JSON.stringify(opts.backup);
   if (opts.sync) store["chessProgress.sync"] = JSON.stringify(opts.sync);
   let src = script;
   // Tests choose the client id themselves, whatever the page is configured with.
@@ -46,7 +47,8 @@ function sandbox(opts = {}) {
   get syncCfg() { return syncCfg; }, get syncState() { return syncState; },
   chrono, inRange, ratingNow, normalize, mergeData, purgeTombstones, esc, todayStr, daysAgo, streak,
   renderEntries, renderGoals, addEntry, addGoal, removeRecord, updateRecord, renameProfile, resetAll,
-  myEntries, myGoals, profile, syncNow, store
+  myEntries, myGoals, profile, syncNow, store,
+  ratingsByType, chartSeries, targetsFor, setTargets, restoreRecord, backupDue, lastRatingType
 };`, ctx);
   return { t: ctx.__t, els, store };
 }
@@ -285,4 +287,83 @@ test("a change made after syncing is pushed on the next sync", async () => {
   t.addGoal("Play 3 rapid games");
   await t.syncNow();
   assert.ok(JSON.parse(drive.files.f1).goals.some(g => g.text === "Play 3 rapid games"));
+});
+
+// ---------- Phase 3 ----------
+test("old entries with a rating get rating type 'other'; entries without a rating get none", () => {
+  const { t } = sandbox({ v1: V1 });
+  const rated = t.data.entries.find(e => e.id === "x1");
+  assert.strictEqual(rated.ratingType, "other");
+  assert.strictEqual(t.data.entries.find(e => e.id === "x2").ratingType, null);
+  const s = t.normalize({ schemaVersion: 2, profiles: [], entries: [{ id: "a", profileId: "son", date: "2026-01-02", rating: 1500, ratingType: "blitz" }, { id: "b", profileId: "son", date: "2026-01-02", rating: 1500, ratingType: "weird" }] });
+  assert.strictEqual(s.entries[0].ratingType, "blitz");
+  assert.strictEqual(s.entries[1].ratingType, "other");
+});
+
+test("latest rating per type, most recent type first", () => {
+  const { t } = sandbox();
+  t.data.entries.push(
+    entry({ date: t.daysAgo(5), rating: 1200, ratingType: "rapid" }),
+    entry({ date: t.daysAgo(3), rating: 1100, ratingType: "blitz" }),
+    entry({ date: t.daysAgo(1), rating: 1250, ratingType: "rapid" }),
+    entry({ date: t.daysAgo(1), rating: 1600, ratingType: "puzzle", profileId: "dad" })
+  );
+  const r = t.ratingsByType();
+  assert.strictEqual(r.map(x => x.type + ":" + x.rating).join(), "rapid:1250,blitz:1100");
+  assert.strictEqual(t.lastRatingType(), "rapid");
+});
+
+test("chart series: one per type, filter by type, compare adds the other player's series", () => {
+  const { t } = sandbox();
+  t.data.entries.push(
+    entry({ date: t.daysAgo(5), rating: 1200, ratingType: "rapid" }),
+    entry({ date: t.daysAgo(3), rating: 1100, ratingType: "blitz" }),
+    entry({ date: t.daysAgo(1), rating: 1250, ratingType: "rapid" }),
+    entry({ date: t.daysAgo(2), rating: 1500, ratingType: "rapid", profileId: "dad" })
+  );
+  const all = t.chartSeries({ type: "all", compare: false });
+  assert.strictEqual(all.map(s => s.type).join(), "rapid,blitz");
+  assert.strictEqual(all[0].points.length, 2);
+  assert.ok(all[0].points[0].t < all[0].points[1].t, "points placed by date");
+  assert.strictEqual(t.chartSeries({ type: "blitz", compare: false }).length, 1);
+  const cmp = t.chartSeries({ type: "rapid", compare: true });
+  assert.strictEqual(cmp.map(s => s.profileId + (s.dashed ? "-dashed" : "")).join(), "son,dad-dashed");
+});
+
+test("weekly targets default, can be set per profile, and survive normalize", () => {
+  const { t } = sandbox();
+  assert.strictEqual(t.targetsFor("son").games, 3);
+  t.setTargets("son", { tactics: "4", games: 5, lessons: -1, minutes: "abc" });
+  assert.strictEqual(JSON.stringify(t.targetsFor("son")), JSON.stringify({ tactics: 4, games: 5, lessons: 1, minutes: 120 }));
+  assert.strictEqual(t.targetsFor("dad").games, 3);
+  const again = t.normalize(json(t.data));
+  assert.strictEqual(again.profiles.find(p => p.id === "son").targets.games, 5);
+});
+
+test("editing keeps the entry's identity and logging time; undo restores a deleted entry", () => {
+  const { t } = sandbox();
+  t.addEntry({ date: t.daysAgo(1), type: "game", result: "win", rating: 1300, ratingType: "rapid" });
+  const e = t.data.entries[0], created = e.createdAt;
+  t.updateRecord(t.data.entries, e.id, { result: "loss", rating: 1290 });
+  assert.strictEqual(t.data.entries.length, 1);
+  assert.strictEqual(t.data.entries[0].createdAt, created);
+  assert.strictEqual(t.ratingNow(), 1290);
+  t.removeRecord(t.data.entries, e.id);
+  assert.strictEqual(t.myEntries().length, 0);
+  const deletedAt = t.data.entries[0].updatedAt;
+  t.restoreRecord(t.data.entries, e.id);
+  assert.strictEqual(t.myEntries().length, 1);
+  assert.ok(!("deleted" in t.data.entries[0]));
+  assert.ok(t.data.entries[0].updatedAt > deletedAt, "restore is newer than the delete, so it syncs");
+});
+
+test("backup reminder: only with data, without sync, and when no export in 14 days", () => {
+  const empty = sandbox().t;
+  assert.strictEqual(empty.backupDue(), false);
+  const { t } = sandbox({ v1: V1 });
+  assert.strictEqual(t.backupDue(), true);
+  assert.strictEqual(sandbox({ v1: V1, backup: { lastExport: Date.now() - 2 * 864e5 } }).t.backupDue(), false);
+  assert.strictEqual(sandbox({ v1: V1, backup: { lastExport: Date.now() - 20 * 864e5 } }).t.backupDue(), true);
+  assert.strictEqual(sandbox({ v1: V1, backup: { snoozeUntil: Date.now() + 864e5 } }).t.backupDue(), false);
+  assert.strictEqual(sandbox({ v1: V1, sync: { enabled: true } }).t.backupDue(), false);
 });

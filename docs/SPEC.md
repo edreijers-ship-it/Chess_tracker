@@ -2,7 +2,7 @@
 
 Living reference for developing the app. Update this file in the same pull request as any change that alters behaviour, data format or scope.
 
-- **Status:** v2.1 (Drive sync, installable app). Phase 2 complete; next: Phase 3.
+- **Status:** v3.0 (Drive sync, installable app, Phase 3 usability). Next: Phase 4, Lichess / chess.com import.
 - **Owner:** edreijers-ship-it
 - **Main file:** `chess-progress-tracker.html`
 
@@ -34,7 +34,7 @@ Today there are exactly two fixed profiles, internally `son` and `dad`, with dis
 
 ### 3.1 Profiles
 - Two tabs in the header. Clicking one switches the active profile; its accent colour changes the UI (son blue `#2563eb`, dad green `#059669`).
-- Double-click a tab to rename (max 40 characters).
+- Rename with the ✎ button next to the tabs (renames the selected profile; works on phones) or by double-clicking a tab. Max 40 characters.
 - The selected tab is a per-device setting (`chessProgress.active`), not synced.
 
 ### 3.2 Log activity
@@ -49,23 +49,30 @@ Fields:
 | Result | game | `win` / `draw` / `loss`. Saved only for games, else `null`. |
 | Opponent rating | game | Optional. Saved only for games. |
 | Rating after session | all | Optional. Feeds "Current rating" and the chart. |
+| Rating type | all | `rapid`, `blitz`, `classical`, `bullet`, `puzzle`, `fide`, `national`, `other`. Saved only when a rating is entered. Defaults to the type of the profile's most recent rating (else rapid). |
 | Notes | all | Free text. |
+
+**Editing:** ✎ in History loads the entry into this form (title "Edit entry", buttons *Save changes* / *Cancel*). Saving updates the same record (same `id` and `createdAt`, new `updatedAt`). Switching profile cancels the edit.
 
 ### 3.3 Dashboard cards
 All "Nd" windows cover the last N calendar days **including today**, and ignore entries dated after today.
 
-- **Current rating:** rating of the latest entry (by date, then by the order logged) that has a rating and is not in the future.
+- **Current rating:** rating of the latest entry (by date, then by the order logged) that has a rating and is not in the future. The sub-line names its type, then the latest rating of each other type (e.g. "Rapid · Blitz 1060 · Puzzle 1400").
 - **Day streak:** consecutive days with at least one entry, ending today, or yesterday if nothing is logged yet today.
 - **Sessions 7d / 30d**, **Minutes 30d**, **Puzzles 30d**, **Tournaments 30d**.
 - **Games 30d** with a W / D / L split.
 
 ### 3.4 Rating chart
-Line chart of all entries with a rating, oldest to newest, for the active profile. Points are evenly spaced (not by date — see roadmap).
+- Points are placed by **date** (time axis), y = rating. Future-dated entries are left out.
+- **One line per rating type**, coloured by type in a fixed order (rapid blue `#257de0`, blitz orange `#f47230`, classical aqua `#00b894`, bullet yellow `#f2a600`, puzzle pink `#ee7fac`, FIDE green `#008a17`, national violet `#6a4ce2`, other red `#ec4647`). Colour follows the type, never its position. The palette passes the colour-blind separation check; because some colours are light on white, lines always carry a legend/labels and History is the table view.
+- Controls: *Rating type* (All types, or only the types that have data) and *Compare with <other player>*. The compared player's lines are dashed with hollow markers.
+- With 2+ lines a legend is shown, and with up to 4 lines each line is also labelled at its end. One line: no legend.
+- Hover/tap a point: tooltip with date, player, type and rating.
 
 ### 3.5 This week vs plan
-Week runs Monday to Sunday. Fixed targets:
+Week runs Monday to Sunday. Targets per profile, editable with *Edit targets* (stored on the profile record, synced). Defaults:
 
-| Item | Target |
+| Item | Default target |
 |---|---|
 | Tactics sessions | 5 |
 | Games played | 3 |
@@ -75,14 +82,15 @@ Week runs Monday to Sunday. Fixed targets:
 A tick appears when the target is met.
 
 ### 3.6 Goals
-Free-text goals per profile; tick to complete, ✕ to delete.
+Free-text goals per profile; tick to complete, ✕ to delete (with *Undo*).
 
 ### 3.7 History
-Table of all entries, newest first. Entries on the same date appear in reverse logging order (`createdAt`). ✕ deletes an entry immediately (kept as a tombstone, see 4.2).
+Table of all entries, newest first. Entries on the same date appear in reverse logging order (`createdAt`). Rating column shows the value and type. ✎ edits (3.2). ✕ deletes immediately (kept as a tombstone, see 4.2) and shows a message with **Undo** for 7 seconds; undo restores the record with a new `updatedAt`, so the restore also syncs.
 
 ### 3.8 Backup
 - **Export JSON:** downloads `chess-progress-YYYY-MM-DD.json` with the full v2 data (tombstones included).
 - **Import JSON:** accepts v1 or v2 files, validates them (see 4.3) and **merges** them into the current data with the sync merge rule (4.4). It adds what the backup has but doesn't undo newer changes. Invalid files show an error and change nothing.
+- **Backup reminder:** a banner when Drive sync is off, there are entries, and there has been no export on this device for 14 days (or ever). Buttons: *Export now*, *Connect Google Drive* (hosted version), *Remind me later* (3 days). Stored per device in `chessProgress.backup` (`lastExport`, `snoozeUntil`).
 - **Reset all:** after confirmation, deletes all data for both profiles and resets the names. Done with tombstones, so with sync on it also clears the other devices.
 
 ### 3.9 Google Drive sync
@@ -113,6 +121,7 @@ All reads/writes go through the `store` object (`load`, `save`, `loadActive`, `s
 | `chessProgress.v1` | Legacy v1 data, read once for migration and left untouched as a backup | no |
 | `chessProgress.active` | Selected profile tab | no |
 | `chessProgress.sync` | Sync settings: enabled, Drive file id, last sync, access token + expiry | no |
+| `chessProgress.backup` | Backup reminder: last export time, snooze-until | no |
 
 Each browser and each address (`file://` path or website) has its own storage. Use Export/Import, or Drive sync, to move data.
 
@@ -122,7 +131,8 @@ Each browser and each address (`file://` path or website) has its own storage. U
 {
   "schemaVersion": 2,
   "profiles": [
-    { "id": "son", "name": "Son", "updatedAt": "2026-12-05T20:00:00.000Z" },
+    { "id": "son", "name": "Son", "updatedAt": "2026-12-05T20:00:00.000Z",
+      "targets": { "tactics": 5, "games": 3, "lessons": 1, "minutes": 120 } },   // optional
     { "id": "dad", "name": "Dad", "updatedAt": "1970-01-01T00:00:00.000Z" }
   ],
   "entries": [
@@ -136,6 +146,7 @@ Each browser and each address (`file://` path or website) has its own storage. U
       "result": "win",                   // win | draw | loss for games, else null
       "opp": 1400,                       // number or null (games only)
       "rating": 1350,                    // number or null
+      "ratingType": "rapid",             // rapid|blitz|classical|bullet|puzzle|fide|national|other; null without rating
       "notes": "",
       "createdAt": "ISO time",           // when logged; orders same-day entries
       "updatedAt": "ISO time",           // last change; used by merge
@@ -179,7 +190,7 @@ Used by sync and import. For profiles, entries and goals separately: union by `i
 - Supported browsers: current Chrome, Edge, Firefox and Safari (desktop and mobile).
 
 ### Tests and CI
-- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
+- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping, rating types, chart series, targets, edit/undo, backup reminder) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
 - Run locally: `node --test tests/*.test.js` (Node 18+).
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests on every push and pull request to `main`.
 - Every bug fix should add a test that fails before the fix.
@@ -187,11 +198,7 @@ Used by sync and import. For profiles, entries and goals separately: union by `i
 ## 6. Known limitations
 
 - Exactly two profiles, hard-coded as `son` / `dad`.
-- Entries can't be edited; delete has no confirmation or undo.
-- Renaming needs a double-click, which doesn't work on touch screens.
-- One rating line mixes all rating types (blitz, rapid, puzzle, FIDE…).
-- Chart x-axis is by entry, not by date; it shows one player at a time.
-- Weekly targets are fixed in code.
+- Entries logged before v3.0 that have a rating get type "Other"; edit them to set the real type.
 - Without Drive sync, data can be lost if the browser clears storage (for example iOS Safari after a period of not opening the page) or the file is moved.
 - Drive sign-in lasts about an hour, then needs one click to renew.
 - Two devices syncing at the exact same moment can still overwrite each other's latest change (no locking in the Drive API); the next sync from the other device restores it only if that device still has it.
@@ -209,13 +216,13 @@ Placed before the usability work because it changes core parts of the app: where
 4. ✅ **Hosting + Google client ID:** GitHub Pages from `main` (repo public) at `https://edreijers-ship-it.github.io/Chess_tracker/`; OAuth client ID set in `GOOGLE_CLIENT_ID` (origin `https://edreijers-ship-it.github.io`, consent screen in Testing mode, family accounts added as test users).
 5. ✅ **Installable app:** web app manifest, icons and service worker (3.10).
 
-### Phase 3 — Usability
-6. Edit an entry; confirm or undo delete.
-7. Rename button that works on phones.
-8. **Rating type** per entry (e.g. `blitz`, `rapid`, `classical`, `puzzle`, `fide`, `national`), with one chart line per type.
-9. Date-based chart x-axis; option to show both players together.
-10. Weekly targets editable per profile.
-11. Backup reminder (e.g. "last export was 14 days ago"), shown only when Drive sync is off.
+### Phase 3 — Usability ✅
+6. ✅ Edit an entry; confirm or undo delete.
+7. ✅ Rename button that works on phones.
+8. ✅ **Rating type** per entry (e.g. `blitz`, `rapid`, `classical`, `puzzle`, `fide`, `national`), with one chart line per type.
+9. ✅ Date-based chart x-axis; option to show both players together.
+10. ✅ Weekly targets editable per profile.
+11. ✅ Backup reminder (e.g. "last export was 14 days ago"), shown only when Drive sync is off.
 
 ### Phase 4 — Automatic data
 12. **Lichess import:** from a username, fetch games and rating history via the public API (no login needed).
@@ -236,6 +243,8 @@ Placed before the usability work because it changes core parts of the app: where
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **v3.0 (2026-12):** Phase 3. Edit entries; undo delete (entries and goals); rename button; rating type per entry with one chart line per type; chart by date with compare-players option, legend, end labels and hover tooltips; per-profile weekly targets; backup reminder when sync is off.
 
 - **v2.1 (2026-12):** Installable app (manifest, icons, offline service worker). Fix: Result/Opponent fields hidden for non-game activities. Phase 2 complete.
 
