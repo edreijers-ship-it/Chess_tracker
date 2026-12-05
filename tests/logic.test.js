@@ -24,7 +24,8 @@ function sandbox(opts = {}) {
   if (opts.v2) store["chessProgress.v2"] = JSON.stringify(opts.v2);
   if (opts.sync) store["chessProgress.sync"] = JSON.stringify(opts.sync);
   let src = script;
-  if (opts.clientId) src = src.replace('const GOOGLE_CLIENT_ID = "";', 'const GOOGLE_CLIENT_ID = "' + opts.clientId + '";');
+  // Tests choose the client id themselves, whatever the page is configured with.
+  src = src.replace(/const GOOGLE_CLIENT_ID = "[^"]*";/, 'const GOOGLE_CLIENT_ID = "' + (opts.clientId || "") + '";');
   const ctx = {
     document: { getElementById: id => (els[id] ||= fakeEl()), body: fakeEl(), head: fakeEl(), createElement: fakeEl, addEventListener() {}, visibilityState: "visible" },
     localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
