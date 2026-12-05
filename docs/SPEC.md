@@ -200,7 +200,7 @@ Placed before the usability work because it changes core parts of the app: where
 1. ✅ **Storage layer** (`store`, `commit()`), see 4.1.
 2. ✅ **Schema v2** with change times, tombstones and profile ids, automatic migration from v1, tests (4.2–4.4).
 3. ✅ **Google Drive sync** (3.9).
-4. ⏳ **Hosting + Google client ID** (owner setup, see GOOGLE_DRIVE_SETUP.md): host at an `https://` address (GitHub Pages needs a public repo on the free plan; Cloudflare Pages / Netlify work with a private repo), then set `GOOGLE_CLIENT_ID`.
+4. ✅ **Hosting + Google client ID:** GitHub Pages from `main` (repo public) at `https://edreijers-ship-it.github.io/Chess_tracker/`; OAuth client ID set in `GOOGLE_CLIENT_ID` (origin `https://edreijers-ship-it.github.io`, consent screen in Testing mode, family accounts added as test users).
 5. **Installable app:** web app manifest and service worker, so it installs on phones and works offline (moved here from the old Phase 4, since hosting happens in this phase).
 
 ### Phase 3 — Usability
