@@ -49,7 +49,7 @@ function sandbox(opts = {}) {
   renderEntries, renderGoals, addEntry, addGoal, removeRecord, updateRecord, renameProfile, resetAll,
   myEntries, myGoals, profile, syncNow, store,
   ratingsByType, chartSeries, targetsFor, setTargets, restoreRecord, backupDue, lastRatingType,
-  fromLichess, fromChesscom, importGames, importAll, setAccounts, ratingKey, keyLabel, renderImport, get importState() { return importState; }
+  fromLichess, fromChesscom, importGames, lichessPuzzleDays, importAll, setAccounts, ratingKey, keyLabel, renderImport, get importState() { return importState; }
 };`, ctx);
   return { t: ctx.__t, els, store };
 }
@@ -452,6 +452,7 @@ test("source and game link survive normalize; only real platform links are kept"
 
 function fakePlatforms(liGames, ccMonths) {
   const calls = [];
+  const plat = { calls };
   const fetch = async (url) => {
     calls.push(url);
     const ok = body => ({ ok: true, status: 200, json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
@@ -459,12 +460,15 @@ function fakePlatforms(liGames, ccMonths) {
       const since = Number(new URL(url).searchParams.get("since"));
       return ok(liGames.filter(g => g.lastMoveAt >= since).map(g => JSON.stringify(g)).join("\n") + "\n");
     }
+    if (url.endsWith("/rating-history")) return ok(plat.history || []);
+    if (url.endsWith("/activity")) return ok(plat.activity || []);
     if (url.endsWith("/games/archives")) return ok({ archives: Object.keys(ccMonths).map(m => "https://api.chess.com/pub/player/kidchess/games/" + m) });
     const m = url.match(/games\/(\d{4}\/\d{2})$/);
     if (m) return ok({ games: ccMonths[m[1]] || [] });
     return { ok: false, status: 404 };
   };
-  return { fetch, calls };
+  plat.fetch = fetch;
+  return plat;
 }
 
 test("import adds new games once, remembers where it got to, and never brings back a deleted game", async () => {
@@ -504,4 +508,39 @@ test("a failed import shows the reason and changes nothing", async () => {
   await t.importAll(false);
   assert.strictEqual(t.data.entries.length, 0);
   assert.ok(els.importStatus.innerHTML.includes("not found"));
+});
+
+test("Lichess puzzles: one tactics entry per day with counts and puzzle rating; re-import updates today, keeps edits", async () => {
+  const now = Date.UTC(2026, 11, 5, 20, 0);
+  const plat = fakePlatforms([], {});
+  plat.history = [{ name: "Blitz", points: [[2026, 10, 1, 1500]] }, { name: "Puzzles", points: [[2026, 10, 20, 1610], [2026, 11, 4, 1650], [2026, 11, 5, 1662]] }];
+  plat.activity = [
+    { interval: { start: Date.UTC(2026, 11, 5), end: Date.UTC(2026, 11, 6) }, puzzles: { score: { win: 12, loss: 3, draw: 1, rp: { before: 1650, after: 1662 } } } },
+    { interval: { start: Date.UTC(2026, 11, 4), end: Date.UTC(2026, 11, 5) }, puzzles: { score: { win: 8, loss: 4, draw: 0, rp: { before: 1640, after: 1650 } } } }
+  ];
+  const { t } = sandbox({ fetch: plat.fetch });
+  t.setAccounts("son", { lichess: "KidChess" });
+  assert.strictEqual(await t.importGames("son", "lichess", now), 3);
+  const day = id => t.data.entries.find(e => e.id === "lichess-puzzles-" + id);
+  assert.strictEqual(day("2026-12-05").puzzles, 13, "solved = win + solved-with-hint");
+  assert.strictEqual(day("2026-12-05").minutes, 16);
+  assert.strictEqual(day("2026-12-05").type, "tactics");
+  assert.strictEqual(day("2026-12-05").rating, 1662);
+  assert.strictEqual(t.keyLabel(t.ratingKey(day("2026-12-05"))), "Lichess Puzzle");
+  assert.strictEqual(day("2026-11-20").puzzles, 0, "older days come from rating history only");
+  assert.strictEqual(day("2026-11-20").rating, 1610);
+  assert.ok(!t.data.entries.some(e => e.date === "2026-11-01"), "game ratings are not puzzle days");
+  // user edits Dec 4, more puzzles solved on Dec 5, import again
+  t.updateRecord(t.data.entries, "lichess-puzzles-2026-12-04", { notes: "hard ones" });
+  plat.activity[0].puzzles.score.win = 20;
+  plat.activity[1].puzzles.score.win = 99;
+  assert.strictEqual(await t.importGames("son", "lichess", now + 3600e3), 1);
+  assert.strictEqual(day("2026-12-05").puzzles, 21);
+  assert.strictEqual(day("2026-12-04").notes, "hard ones");
+  assert.strictEqual(day("2026-12-04").puzzles, 8, "edited day is left alone");
+  // a deleted puzzle day stays deleted
+  t.removeRecord(t.data.entries, "lichess-puzzles-2026-12-05");
+  plat.activity[0].puzzles.score.win = 30;
+  await t.importGames("son", "lichess", now + 7200e3);
+  assert.strictEqual(day("2026-12-05").deleted, true);
 });

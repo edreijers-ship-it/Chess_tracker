@@ -120,6 +120,8 @@ Setup guide: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
 - **Ratings:** only for rated bullet/blitz/rapid/classical games (Lichess `ultraBullet` counts as bullet). Lichess = rating before + `ratingDiff`; Chess.com = the rating in the game record (after the game). Correspondence/daily games are imported without a rating.
 - **Platform ratings are separate:** rating key = platform + type ("Lichess Blitz", "Chess.com Rapid"), kept apart from each other and from manual ratings in the Current rating card, the chart filter and the chart lines. In the chart, colour = time control; marker shape = source (circle manual, square Lichess, diamond Chess.com). The form's default rating type only looks at manual ratings.
 - **No duplicates, edits win:** an imported entry's id is `lichess-<gameId>` / `chesscom-<uuid>`, so a game is added once, also across devices (merge by id). Games whose id already exists — including deleted ones (tombstones) — are skipped, so a deleted game stays deleted. `createdAt`/`updatedAt` = the game's end time, so edits or deletes made in the app always win over another device's import of the same game.
+- **Lichess puzzles:** one *Tactics* entry per UTC day with puzzle activity, id `lichess-puzzles-YYYY-MM-DD`. Public endpoints `GET /api/user/{username}/rating-history` ("Puzzles" points → puzzle rating per day, goes back far) and `GET /api/user/{username}/activity` (recent weeks only: solved = win + solved-with-hint, failed = loss, rating after). Minutes estimated at 1 per puzzle. Rating key "Lichess Puzzle". Each import re-checks the last 2 days, so puzzles solved later the same day update the entry — unless the entry was edited or deleted in the app (`importedAt` marks the last automatic update). Days only known from rating history have a rating but 0 puzzles.
+- **Chess.com puzzles:** not imported. The public API has no puzzle activity and no current puzzle rating (only highest/lowest).
 - History shows a source badge linking to the game. Failures (unknown user, offline, rate limit) are shown in the panel and change nothing.
 
 ## 4. Data model
@@ -163,6 +165,7 @@ Each browser and each address (`file://` path or website) has its own storage. U
       "ratingType": "rapid",             // rapid|blitz|classical|bullet|puzzle|fide|national|other; null without rating
       "source": "lichess",               // only on imported games: lichess | chesscom
       "url": "https://lichess.org/abcd1234", // only on imported games; must start with the platform's address
+      "importedAt": "ISO time",          // only on imported Lichess puzzle days: time of the last automatic update
       "notes": "",
       "createdAt": "ISO time",           // when logged; orders same-day entries
       "updatedAt": "ISO time",           // last change; used by merge
@@ -206,7 +209,7 @@ Used by sync and import. For profiles, entries and goals separately: union by `i
 - Supported browsers: current Chrome, Edge, Firefox and Safari (desktop and mobile).
 
 ### Tests and CI
-- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping, rating types, chart series, targets, edit/undo, backup reminder, Lichess/Chess.com game conversion and import against fake APIs) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
+- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping, rating types, chart series, targets, edit/undo, backup reminder, Lichess/Chess.com game conversion and import against fake APIs, Lichess puzzle days) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
 - Run locally: `node --test tests/*.test.js` (Node 18+).
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests on every push and pull request to `main`.
 - Every bug fix should add a test that fails before the fix.
@@ -259,6 +262,8 @@ Placed before the usability work because it changes core parts of the app: where
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **v4.1 (2026-12):** Lichess puzzle import: daily Tactics entries with solved/failed counts and a "Lichess Puzzle" rating line.
 
 - **v4.0 (2026-12):** Phase 4. Import games from Lichess and Chess.com (usernames per player, automatic and on-demand import, no duplicates, platform ratings kept separate with own chart lines and marker shapes, links to games). Chart end labels no longer overlap; History scrolls sideways on narrow screens.
 
