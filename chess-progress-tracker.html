@@ -43,6 +43,7 @@
   th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 6px 8px; border-bottom: 1px solid var(--border); }
   td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
   .del { border: none; background: none; color: #b91c1c; font-size: 14px; padding: 0 4px; }
+  #entriesWrap { overflow-x: auto; }
   #chart { width: 100%; height: 240px; display: block; touch-action: pan-y; }
   .plan-row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
   .plan-row:last-of-type { border-bottom: none; }
@@ -83,8 +84,15 @@
   .tooltip { position: absolute; pointer-events: none; background: #1f2430; color: #fff; font-size: 12px; line-height: 1.4; padding: 6px 8px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text); margin-top: 6px; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; }
-  .legend i.dashed { border-top-style: dashed; }
+  .legend svg { flex: none; }
+  .src { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-left: 4px; text-decoration: none; }
+  a.src:hover { color: var(--accent); border-color: var(--accent); }
+  .accounts-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .accounts-form label { font-size: 12px; color: var(--muted); }
+  .accounts-form input { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: inherit; font-size: 14px; border: 1px solid var(--border); border-radius: 8px; }
+  .accounts-form .form-buttons { grid-column: 1 / -1; }
+  .import-status { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+  .import-status .bad { color: #b91c1c; }
   .banner { background: #fffbeb; border: 1px solid #fde68a; color: #78350f; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .banner button { border: 1px solid #fcd34d; background: #fff; border-radius: 8px; padding: 5px 10px; font-size: 13px; }
   .banner .linkbtn { color: #78350f; border: none; background: none; text-decoration: underline; }
@@ -199,6 +207,15 @@
     </div>
   </section>
   <section class="panel">
+    <div class="panel-head"><h2>Online accounts</h2><button class="linkbtn" id="importNow">Import games now</button></div>
+    <form class="accounts-form" id="accountsForm">
+      <label>Lichess username <input type="text" id="aLichess" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="optional"></label>
+      <label>Chess.com username <input type="text" id="aChesscom" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="optional"></label>
+      <div class="form-buttons"><button type="submit" class="cancel" id="saveAccounts">Save usernames</button></div>
+    </form>
+    <div class="import-status" id="importStatus"></div>
+  </section>
+  <section class="panel">
     <h2>History</h2>
     <div id="entriesWrap"></div>
   </section>
@@ -213,6 +230,7 @@
       <li>Rename a profile with the ✎ button next to the tabs (or double-click the tab).</li>
       <li>Fix a mistake with ✎ in the History table. Deleted something by accident? Click “Undo” in the message that appears.</li>
       <li>Pick the rating type (rapid, blitz, puzzle…) so each one gets its own line in the chart.</li>
+      <li>Add a Lichess and/or Chess.com username under “Online accounts” and your online games are imported automatically (rated and casual, standard chess). Their ratings get their own chart lines: squares for Lichess, diamonds for Chess.com.</li>
     </ul>
   </details>
   <div class="toast" id="toast" hidden></div>
@@ -242,6 +260,14 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Rating types in a fixed order; colours are a validated categorical palette, assigned by type (never by rank).
 const RATING_TYPES = { rapid: "Rapid", blitz: "Blitz", classical: "Classical", bullet: "Bullet", puzzle: "Puzzle", fide: "FIDE", national: "National", other: "Other" };
 const RATING_COLORS = { rapid: "#257de0", blitz: "#f47230", classical: "#00b894", bullet: "#f2a600", puzzle: "#ee7fac", fide: "#008a17", national: "#6a4ce2", other: "#ec4647" };
+// Online platforms games can be imported from. Their ratings are kept apart from each other and from manual ratings.
+const SOURCES = { lichess: "Lichess", chesscom: "Chess.com" };
+const SOURCE_URL = { lichess: "https://lichess.org/", chesscom: "https://www.chess.com/" };
+const USERNAME_RE = { lichess: /^[A-Za-z0-9_-]{2,30}$/, chesscom: /^[A-Za-z0-9_-]{3,25}$/ };
+const IMPORT_KEY = "chessProgress.imports";  // device only: { "son:lichess": { last: ms, at: ms, added: n } }
+const IMPORT_FIRST_DAYS = 90;                // first import looks back this far
+const IMPORT_AUTO_HOURS = 6;                 // automatic import at most this often
+const IMPORT_MAX = 300;                      // games per import and platform
 const DEFAULT_TARGETS = { tactics: 5, games: 3, lessons: 1, minutes: 120 };
 const BACKUP_KEY = "chessProgress.backup";   // { lastExport, snoozeUntil } — device only
 const BACKUP_DAYS = 14;
@@ -281,6 +307,10 @@ function cleanEntry(e, profileId, idx) {
     notes: typeof e.notes === "string" ? e.notes : "",
     createdAt, updatedAt: isoOr(e.updatedAt, createdAt)
   };
+  if (Object.prototype.hasOwnProperty.call(SOURCES, e.source)) {
+    out.source = e.source;
+    if (typeof e.url === "string" && e.url.startsWith(SOURCE_URL[e.source])) out.url = e.url;
+  }
   if (e.deleted) out.deleted = true;
   return out;
 }
@@ -297,6 +327,12 @@ function cleanTargets(t) {
   for (const k of Object.keys(DEFAULT_TARGETS)) { const n = Number(t[k]); out[k] = Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_TARGETS[k]; }
   return out;
 }
+function cleanAccounts(a) {
+  if (!a || typeof a !== "object") return undefined;
+  const out = {};
+  for (const src of Object.keys(SOURCES)) if (typeof a[src] === "string" && USERNAME_RE[src].test(a[src].trim())) out[src] = a[src].trim();
+  return Object.keys(out).length ? out : undefined;
+}
 function cleanName(n, fallback) { return typeof n === "string" && n.trim() ? n.trim().slice(0, 40) : fallback; }
 // Validate data from localStorage, an imported file or Google Drive. Accepts v1 (migrated) and v2.
 // Returns clean v2 data, or null if it isn't tracker data.
@@ -310,6 +346,8 @@ function normalize(raw) {
       const rec = { id: p.id, name: cleanName(p.name, DEFAULT_NAMES[p.id] || p.id), updatedAt: isoOr(p.updatedAt, EPOCH) };
       const targets = cleanTargets(p.targets);
       if (targets) rec.targets = targets;
+      const accounts = cleanAccounts(p.accounts);
+      if (accounts) rec.accounts = accounts;
       const i = out.profiles.findIndex(x => x.id === p.id);
       if (i >= 0) out.profiles[i] = rec; else out.profiles.push(rec);
     }
@@ -393,22 +431,28 @@ function otherProfile() { return active === "son" ? "dad" : "son"; }
 function ratedEntries(profileId) {
   return chrono(live(data.entries).filter(e => e.profileId === profileId && e.rating && e.date <= todayStr()));
 }
-// Latest rating per rating type, most recently updated type first.
+// A rating "key" is the rating type, prefixed with the platform for imported games: "rapid", "lichess:blitz".
+function ratingKey(e) { return (e.source ? e.source + ":" : "") + (e.ratingType || "other"); }
+function keyType(k) { return k.includes(":") ? k.split(":")[1] : k; }
+function keySource(k) { return k.includes(":") ? k.split(":")[0] : null; }
+function keyLabel(k) { const src = keySource(k); return (src ? SOURCES[src] + " " : "") + (RATING_TYPES[keyType(k)] || keyType(k)); }
+const KEY_ORDER = [null, ...Object.keys(SOURCES)].flatMap(src => Object.keys(RATING_TYPES).map(t => (src ? src + ":" : "") + t));
+// Latest rating per rating key, most recently updated first.
 function ratingsByType(profileId = active) {
   const latest = {};
-  for (const e of ratedEntries(profileId)) latest[e.ratingType || "other"] = e;
+  for (const e of ratedEntries(profileId)) latest[ratingKey(e)] = e;
   return Object.entries(latest).map(([type, e]) => ({ type, rating: e.rating, date: e.date, createdAt: e.createdAt }))
     .sort((a, b) => a.date !== b.date ? (a.date < b.date ? 1 : -1) : (a.createdAt < b.createdAt ? 1 : -1));
 }
-function lastRatingType() { const r = ratingsByType()[0]; return r ? r.type : "rapid"; }
+function lastRatingType() { const r = ratingsByType().find(x => !keySource(x.type)); return r ? r.type : "rapid"; }
 // Series for the chart: one per (player, rating type), points placed by date.
 function chartSeries(opts) {
   const players = opts.compare ? [active, otherProfile()] : [active];
   const out = [];
   for (const pid of players) {
     const byType = {};
-    for (const e of ratedEntries(pid)) (byType[e.ratingType || "other"] ||= []).push(e);
-    for (const type of Object.keys(RATING_TYPES)) {
+    for (const e of ratedEntries(pid)) (byType[ratingKey(e)] ||= []).push(e);
+    for (const type of KEY_ORDER) {
       if (!byType[type] || (opts.type !== "all" && opts.type !== type)) continue;
       out.push({ profileId: pid, type, dashed: pid !== active,
         points: byType[type].map(e => ({ t: Date.parse(e.date + "T12:00:00"), v: e.rating, date: e.date })) });
@@ -486,7 +530,7 @@ function renderStats() {
   const rating = ratingNow();
   const byType = ratingsByType();
   const ratingSub = byType.length
-    ? byType.map((r, i) => i === 0 ? RATING_TYPES[r.type] : RATING_TYPES[r.type] + " " + r.rating).join(" · ")
+    ? byType.map((r, i) => i === 0 ? keyLabel(r.type) : keyLabel(r.type) + " " + r.rating).join(" · ")
     : "add a rating to an entry";
   const cards = [
     { label: "Current rating", value: rating != null ? rating : "—", sub: ratingSub },
@@ -533,28 +577,33 @@ function details(e) {
   if (e.type === "game") parts.push(e.result + (e.opp ? " vs " + e.opp : ""));
   return parts.join(" · ") || "—";
 }
+function sourceBadge(e) {
+  if (!e.source) return "";
+  const label = esc(SOURCES[e.source]);
+  return e.url ? ' <a class="src" href="' + esc(e.url) + '" target="_blank" rel="noopener" title="Open this game">' + label + " ↗</a>" : ' <span class="src">' + label + "</span>";
+}
 function renderEntries() {
   const wrap = document.getElementById("entriesWrap");
   const list = chrono(myEntries()).reverse();
   if (!list.length) { wrap.innerHTML = '<div class="empty">No entries yet. Log the first session above.</div>'; return; }
   wrap.innerHTML = "<table><thead><tr><th>Date</th><th>Activity</th><th>Details</th><th>Rating</th><th>Notes</th><th></th></tr></thead><tbody>" +
     list.map(e =>
-      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + "</td><td>" + esc(details(e)) + "</td><td>" + esc(e.rating ? e.rating + " " + (RATING_TYPES[e.ratingType] || "") : "") + "</td><td>" + esc(e.notes) + '</td><td style="white-space:nowrap"><button class="edit" data-edit="' + esc(e.id) + '" title="Edit" aria-label="Edit entry">✎</button><button class="del" data-del="' + esc(e.id) + '" title="Delete" aria-label="Delete entry">✕</button></td></tr>'
+      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + sourceBadge(e) + "</td><td>" + esc(details(e)) + "</td><td>" + esc(e.rating ? e.rating + " " + keyLabel(ratingKey(e)) : "") + "</td><td>" + esc(e.notes) + '</td><td style="white-space:nowrap"><button class="edit" data-edit="' + esc(e.id) + '" title="Edit" aria-label="Edit entry">✎</button><button class="del" data-del="' + esc(e.id) + '" title="Delete" aria-label="Delete entry">✕</button></td></tr>'
     ).join("") + "</tbody></table>";
 }
 
 const chartOpts = { type: "all", compare: false };
 let chartHits = [];   // drawn points with pixel positions, for the hover tooltip
 function seriesName(sr, many) {
-  const type = RATING_TYPES[sr.type];
+  const type = keyLabel(sr.type);
   return chartOpts.compare ? profile(sr.profileId).name + " · " + type : (many ? type : type);
 }
 function renderChartControls() {
   const present = new Set(chartSeries({ type: "all", compare: chartOpts.compare }).map(s => s.type));
   if (chartOpts.type !== "all" && !present.has(chartOpts.type)) chartOpts.type = "all";
   const sel = document.getElementById("chartType");
-  sel.innerHTML = '<option value="all">All types</option>' + Object.keys(RATING_TYPES).filter(t => present.has(t))
-    .map(t => '<option value="' + t + '"' + (chartOpts.type === t ? " selected" : "") + ">" + esc(RATING_TYPES[t]) + "</option>").join("");
+  sel.innerHTML = '<option value="all">All types</option>' + KEY_ORDER.filter(t => present.has(t))
+    .map(t => '<option value="' + t + '"' + (chartOpts.type === t ? " selected" : "") + ">" + esc(keyLabel(t)) + "</option>").join("");
   sel.value = chartOpts.type;
   document.getElementById("chartCompare").checked = chartOpts.compare;
   document.getElementById("compareName").textContent = profile(otherProfile()).name;
@@ -580,7 +629,9 @@ function drawChart() {
   }
   const many = series.length > 1;
   const labelEnds = many && series.length <= 4;
-  const padL = 46, padR = labelEnds ? 92 : 16, padT = 14, padB = 28;
+  ctx.font = "11px system-ui";
+  const labelW = labelEnds ? Math.max(...series.map(sr => ctx.measureText(seriesName(sr, many)).width)) : 0;
+  const padL = 46, padR = labelEnds ? Math.min(labelW + 16, w * 0.4) : 16, padT = 14, padB = 28;
   const iw = w - padL - padR, ih = h - padT - padB;
   let min = Infinity, max = -Infinity, t0 = Infinity, t1 = -Infinity;
   all.forEach(p => { min = Math.min(min, p.v); max = Math.max(max, p.v); t0 = Math.min(t0, p.t); t1 = Math.max(t1, p.t); });
@@ -604,7 +655,8 @@ function drawChart() {
   }
   // lines: colour = rating type, dashed = the compared player
   for (const sr of series) {
-    const color = RATING_COLORS[sr.type];
+    const color = RATING_COLORS[keyType(sr.type)];
+    const shape = keySource(sr.type);
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(sr.dashed ? [6, 4] : []);
     ctx.beginPath();
     sr.points.forEach((p, i) => { i ? ctx.lineTo(x(p.t), y(p.v)) : ctx.moveTo(x(p.t), y(p.v)); });
@@ -612,20 +664,37 @@ function drawChart() {
     ctx.setLineDash([]);
     for (const p of sr.points) {
       const px = x(p.t), py = y(p.v);
-      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2);
+      markerPath(ctx, shape, px, py);
       ctx.fillStyle = sr.dashed ? "#fff" : color; ctx.fill();
       ctx.lineWidth = 2; ctx.strokeStyle = sr.dashed ? color : "#fff"; ctx.stroke();
       chartHits.push({ x: px, y: py, p, sr });
     }
-    if (labelEnds) {
-      const last = sr.points[sr.points.length - 1];
-      ctx.fillStyle = "#1f2430"; ctx.textAlign = "left"; ctx.font = "11px system-ui";
-      ctx.fillText(seriesName(sr, many), Math.min(x(last.t) + 8, w - padR + 8), y(last.v) + 4);
-    }
   }
-  legend.innerHTML = many ? series.map(sr =>
-    '<span><i class="' + (sr.dashed ? "dashed" : "") + '" style="border-color:' + RATING_COLORS[sr.type] + '"></i>' + esc(seriesName(sr, many)) + "</span>"
-  ).join("") : "";
+  // End labels in the right margin, pushed apart so they never overlap.
+  if (labelEnds) {
+    const labels = series.map(sr => ({ text: seriesName(sr, many), y: y(sr.points[sr.points.length - 1].v) }))
+      .sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 13);
+    const overflow = labels.length ? labels[labels.length - 1].y - (padT + ih) : 0;
+    if (overflow > 0) labels.forEach(l => { l.y -= overflow; });
+    ctx.fillStyle = "#1f2430"; ctx.textAlign = "left"; ctx.font = "11px system-ui";
+    for (const l of labels) ctx.fillText(l.text, w - padR + 8, l.y + 4);
+  }
+  legend.innerHTML = many ? series.map(sr => "<span>" + legendSwatch(sr) + esc(seriesName(sr, many)) + "</span>").join("") : "";
+}
+// Marker shape shows where a rating comes from: circle = logged by hand, square = Lichess, diamond = Chess.com.
+function markerPath(ctx, source, x, y) {
+  ctx.beginPath();
+  if (source === "lichess") ctx.rect(x - 4, y - 4, 8, 8);
+  else if (source === "chesscom") { ctx.moveTo(x, y - 5.5); ctx.lineTo(x + 5.5, y); ctx.lineTo(x, y + 5.5); ctx.lineTo(x - 5.5, y); ctx.closePath(); }
+  else ctx.arc(x, y, 4, 0, Math.PI * 2);
+}
+function legendSwatch(sr) {
+  const c = RATING_COLORS[keyType(sr.type)], src = keySource(sr.type), fill = sr.dashed ? "#fff" : c;
+  const m = src === "lichess" ? '<rect x="9" y="2" width="8" height="8" fill="' + fill + '" stroke="' + c + '" stroke-width="1.5"/>'
+    : src === "chesscom" ? '<path d="M13 0.5 L18.5 6 L13 11.5 L7.5 6 Z" fill="' + fill + '" stroke="' + c + '" stroke-width="1.5"/>'
+    : '<circle cx="13" cy="6" r="4" fill="' + fill + '" stroke="' + c + '" stroke-width="1.5"/>';
+  return '<svg width="26" height="12" aria-hidden="true"><line x1="0" y1="6" x2="26" y2="6" stroke="' + c + '" stroke-width="2"' + (sr.dashed ? ' stroke-dasharray="4 3"' : "") + "/>" + m + "</svg>";
 }
 function chartHover(ev) {
   const tip = document.getElementById("chartTip");
@@ -634,7 +703,7 @@ function chartHover(ev) {
   let best = null, bd = 24 * 24;
   for (const hpt of chartHits) { const d = (hpt.x - mx) ** 2 + (hpt.y - my) ** 2; if (d < bd) { bd = d; best = hpt; } }
   if (!best) { tip.hidden = true; return; }
-  tip.innerHTML = esc(shortDate(best.p.date)) + " · " + esc(profile(best.sr.profileId).name) + "<br><b>" + esc(RATING_TYPES[best.sr.type]) + " " + esc(best.p.v) + "</b>";
+  tip.innerHTML = esc(shortDate(best.p.date)) + " · " + esc(profile(best.sr.profileId).name) + "<br><b>" + esc(keyLabel(best.sr.type)) + " " + esc(best.p.v) + "</b>";
   tip.style.left = best.x + "px"; tip.style.top = best.y + "px"; tip.hidden = false;
 }
 
@@ -675,6 +744,7 @@ function render() {
   drawChart();
   renderSync();
   renderBackup();
+  renderImport();
 }
 
 // ===== Google Drive sync =====
@@ -815,6 +885,173 @@ document.getElementById("sync").addEventListener("click", ev => {
   else if (a === "disconnect") disconnect();
 });
 
+// ===== Importing games from Lichess and Chess.com =====
+// Imported games become normal "game" entries with a fixed id ("lichess-<id>"), so the same game is never added twice,
+// not even when two devices import it. createdAt/updatedAt are the game's end time, so any edit or delete made
+// in the app is newer and wins over a re-import on another device.
+const SPEED_TO_TYPE = { ultraBullet: "bullet", bullet: "bullet", blitz: "blitz", rapid: "rapid", classical: "classical" };
+const CHESSCOM_DRAWS = ["agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"];
+function importedEntry(fields, source, gameId, endMs, profileId) {
+  const t = new Date(endMs).toISOString();
+  return { id: source + "-" + gameId, profileId, date: fmtDate(new Date(endMs)), type: "game", puzzles: 0,
+    source, createdAt: t, updatedAt: t, ...fields };
+}
+// Lichess game (NDJSON export) -> entry, or null if it isn't a finished standard game of this user.
+function fromLichess(g, username, profileId) {
+  if (!g || !g.id || !g.players || (g.variant && g.variant !== "standard")) return null;
+  if (["created", "started", "aborted", "noStart", "unknownFinish"].includes(g.status)) return null;
+  const me = (g.players.white.user && g.players.white.user.name || "").toLowerCase() === username.toLowerCase() ? "white"
+    : (g.players.black.user && g.players.black.user.name || "").toLowerCase() === username.toLowerCase() ? "black" : null;
+  if (!me) return null;
+  const opp = me === "white" ? "black" : "white";
+  const mine = g.players[me], theirs = g.players[opp];
+  const type = SPEED_TO_TYPE[g.speed] || null;   // correspondence: no rating line
+  const end = g.lastMoveAt || g.createdAt;
+  const rated = g.rated && type && posNum(mine.rating);
+  const name = (theirs.user && theirs.user.name) || (theirs.aiLevel ? "Stockfish level " + theirs.aiLevel : "Anonymous");
+  return importedEntry({
+    minutes: type && g.createdAt && end > g.createdAt ? Math.round((end - g.createdAt) / 60000) : 0,
+    result: !g.winner ? "draw" : g.winner === me ? "win" : "loss",
+    opp: posNum(theirs.rating),
+    rating: rated ? mine.rating + (Number(mine.ratingDiff) || 0) : null,
+    ratingType: rated ? type : null,
+    notes: "vs " + name + (g.opening && g.opening.name ? " · " + g.opening.name : "") + (g.rated ? "" : " · casual"),
+    url: SOURCE_URL.lichess + g.id
+  }, "lichess", g.id, end, profileId);
+}
+function pgnTag(pgn, tag) { const m = typeof pgn === "string" && pgn.match(new RegExp("\\[" + tag + ' "([^"]*)"\\]')); return m ? m[1] : null; }
+function chesscomMinutes(g) {
+  const sd = pgnTag(g.pgn, "UTCDate") || pgnTag(g.pgn, "Date"), st = pgnTag(g.pgn, "UTCTime") || pgnTag(g.pgn, "StartTime");
+  const start = sd && st ? Date.parse(sd.replace(/\./g, "-") + "T" + st + "Z") : NaN;
+  if (Number.isFinite(start) && g.end_time * 1000 > start) return Math.round((g.end_time * 1000 - start) / 60000);
+  const tc = String(g.time_control || "").match(/^(\d+)(?:\+(\d+))?$/);
+  return tc ? Math.round((2 * Number(tc[1]) + 80 * Number(tc[2] || 0)) / 60) : 0;
+}
+// Chess.com game (monthly archive) -> entry, or null.
+function fromChesscom(g, username, profileId) {
+  if (!g || !g.white || !g.black || !g.end_time || (g.rules && g.rules !== "chess")) return null;
+  const me = String(g.white.username).toLowerCase() === username.toLowerCase() ? "white"
+    : String(g.black.username).toLowerCase() === username.toLowerCase() ? "black" : null;
+  if (!me) return null;
+  const mine = g[me], theirs = g[me === "white" ? "black" : "white"];
+  const type = SPEED_TO_TYPE[g.time_class] || null;   // daily: no rating line
+  const gameId = g.uuid || String(g.url || "").split("/").pop();
+  if (!gameId) return null;
+  const rated = g.rated !== false && type && posNum(mine.rating);
+  const eco = typeof g.eco === "string" ? decodeURIComponent(g.eco.split("/").pop() || "").replace(/-/g, " ").replace(/\.\.\./g, "…") : "";
+  return importedEntry({
+    minutes: type ? chesscomMinutes(g) : 0,
+    result: mine.result === "win" ? "win" : CHESSCOM_DRAWS.includes(mine.result) ? "draw" : "loss",
+    opp: posNum(theirs.rating),
+    rating: rated ? mine.rating : null,
+    ratingType: rated ? type : null,
+    notes: "vs " + theirs.username + (eco ? " · " + eco : "") + (g.rated === false ? " · casual" : ""),
+    url: typeof g.url === "string" && g.url.startsWith(SOURCE_URL.chesscom) ? g.url : undefined
+  }, "chesscom", gameId, g.end_time * 1000, profileId);
+}
+async function fetchLichessGames(username, sinceMs) {
+  const url = "https://lichess.org/api/games/user/" + encodeURIComponent(username) +
+    "?since=" + (sinceMs + 1) + "&max=" + IMPORT_MAX + "&opening=true&moves=false&perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence";
+  const res = await fetch(url, { headers: { Accept: "application/x-ndjson" } });
+  if (res.status === 404) throw new Error("Lichess user “" + username + "” not found");
+  if (res.status === 429) throw new Error("Lichess asks to wait a minute (too many requests)");
+  if (!res.ok) throw new Error("Lichess error " + res.status);
+  return (await res.text()).split("\n").filter(l => l.trim()).map(l => JSON.parse(l));
+}
+async function fetchChesscomGames(username, sinceMs) {
+  const base = "https://api.chess.com/pub/player/" + encodeURIComponent(username.toLowerCase());
+  const res = await fetch(base + "/games/archives");
+  if (res.status === 404) throw new Error("Chess.com user “" + username + "” not found");
+  if (!res.ok) throw new Error("Chess.com error " + res.status);
+  const since = new Date(sinceMs), fromMonth = since.getUTCFullYear() * 100 + since.getUTCMonth() + 1;
+  const months = ((await res.json()).archives || []).filter(u => {
+    const m = String(u).match(/\/(\d{4})\/(\d{2})$/); return m && Number(m[1]) * 100 + Number(m[2]) >= fromMonth;
+  });
+  const games = [];
+  for (const m of months) {   // one request at a time, as Chess.com asks
+    const r = await fetch(m);
+    if (!r.ok) throw new Error("Chess.com error " + r.status);
+    for (const g of (await r.json()).games || []) if (g.end_time * 1000 > sinceMs) games.push(g);
+  }
+  return games.sort((a, b) => a.end_time - b.end_time).slice(-IMPORT_MAX);
+}
+function loadImportState() { try { return JSON.parse(localStorage.getItem(IMPORT_KEY) || "{}"); } catch (e) { return {}; } }
+function saveImportState(st) { localStorage.setItem(IMPORT_KEY, JSON.stringify(st)); }
+const importState = { busy: false, messages: {} };
+// Import new games for one profile from one platform. Returns the number of entries added.
+async function importGames(profileId, source, now = Date.now()) {
+  const username = (profile(profileId).accounts || {})[source];
+  if (!username) return 0;
+  const st = loadImportState(), key = profileId + ":" + source;
+  const prev = st[key] && st[key].user === username.toLowerCase() ? st[key] : null;
+  const since = prev ? prev.last : now - IMPORT_FIRST_DAYS * 864e5;
+  const raw = source === "lichess" ? await fetchLichessGames(username, since) : await fetchChesscomGames(username, since);
+  const convert = source === "lichess" ? fromLichess : fromChesscom;
+  const known = new Set(data.entries.map(e => e.id));   // includes deleted ones, so a deleted game stays deleted
+  let added = 0, last = since;
+  for (const g of raw) {
+    const e = convert(g, username, profileId);
+    if (!e) continue;
+    last = Math.max(last, Date.parse(e.createdAt));
+    if (known.has(e.id) || e.date > todayStr()) continue;
+    if (!e.url) delete e.url;
+    data.entries.push(e); known.add(e.id); added++;
+  }
+  st[key] = { user: username.toLowerCase(), last, at: now, added };
+  saveImportState(st);
+  return added;
+}
+// Import for every profile and platform that has a username. auto = only if the last import is old enough.
+async function importAll(auto) {
+  if (importState.busy) return;
+  const st = loadImportState(), jobs = [];
+  for (const pid of PROFILE_IDS) for (const src of Object.keys(SOURCES)) {
+    if (!(profile(pid).accounts || {})[src]) continue;
+    const prev = st[pid + ":" + src];
+    if (auto && prev && Date.now() - prev.at < IMPORT_AUTO_HOURS * 3600e3) continue;
+    jobs.push([pid, src]);
+  }
+  if (!jobs.length) { renderImport(); return; }
+  importState.busy = true; renderImport();
+  let total = 0;
+  for (const [pid, src] of jobs) {
+    try { total += await importGames(pid, src); delete importState.messages[pid + ":" + src]; }
+    catch (e) { importState.messages[pid + ":" + src] = e && e.message && !/fetch|network/i.test(e.message) ? e.message : "Couldn't reach " + SOURCES[src] + " (offline?)"; }
+  }
+  importState.busy = false;
+  const failed = jobs.some(([pid, src]) => importState.messages[pid + ":" + src]);
+  if (total) { commit(); showToast(total + (total === 1 ? " game" : " games") + " imported"); }
+  else renderImport();
+  if (!auto && !total) showToast(failed ? "Import didn't work, see Online accounts" : "No new games");
+}
+function setAccounts(profileId, accounts) {
+  let p = data.profiles.find(x => x.id === profileId);
+  if (!p) { p = { id: profileId, name: DEFAULT_NAMES[profileId] || profileId }; data.profiles.push(p); }
+  p.accounts = cleanAccounts(accounts); if (!p.accounts) delete p.accounts;
+  p.updatedAt = stamp(); commit();
+}
+function renderImport() {
+  const box = document.getElementById("importStatus");
+  if (!box) return;
+  const acc = profile(active).accounts || {};
+  if (document.activeElement !== $("aLichess")) $("aLichess").value = acc.lichess || "";
+  if (document.activeElement !== $("aChesscom")) $("aChesscom").value = acc.chesscom || "";
+  $("importNow").hidden = !acc.lichess && !acc.chesscom;
+  $("importNow").disabled = importState.busy;
+  const st = loadImportState(), lines = [];
+  for (const src of Object.keys(SOURCES)) {
+    if (!acc[src]) continue;
+    const k = active + ":" + src, info = st[k], err = importState.messages[k];
+    let line = SOURCES[src] + " (" + esc(acc[src]) + "): ";
+    if (importState.busy) line += "importing…";
+    else if (err) line += '<span class="bad">' + esc(err) + "</span>";
+    else if (info) line += "last checked " + esc(new Date(info.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })) + " · " + info.added + " new";
+    else line += "not imported yet";
+    lines.push(line);
+  }
+  box.innerHTML = lines.length ? lines.join("<br>") : "Add a username to import your online games automatically (last " + IMPORT_FIRST_DAYS + " days at first, then new games).";
+}
+
 // ===== Event wiring =====
 for (const key of PROFILE_IDS) {
   const tab = document.getElementById("tab-" + key);
@@ -927,6 +1164,15 @@ $("targetsForm").addEventListener("submit", ev => {
   openTargets(false);
 });
 
+$("accountsForm").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const acc = { lichess: $("aLichess").value.trim(), chesscom: $("aChesscom").value.trim() };
+  for (const src of Object.keys(SOURCES)) if (acc[src] && !USERNAME_RE[src].test(acc[src])) { alert("That doesn't look like a valid " + SOURCES[src] + " username."); return; }
+  setAccounts(active, acc);
+  importAll(false);
+});
+$("importNow").addEventListener("click", () => importAll(false));
+
 $("chartType").addEventListener("change", ev => { chartOpts.type = ev.target.value; drawChart(); });
 $("chartCompare").addEventListener("change", ev => { chartOpts.compare = ev.target.checked; render(); });
 $("chart").addEventListener("pointermove", chartHover);
@@ -992,6 +1238,8 @@ if (typeof navigator !== "undefined" && "serviceWorker" in navigator && location
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 if (syncCfg.enabled) { if (tokenValid()) syncNow(); else setSync("signin"); }
+// Automatic import shortly after opening (after the first Drive sync, so usernames from other devices are known).
+setTimeout(function autoImport() { if (syncState.busy) { setTimeout(autoImport, 2000); return; } importAll(true); }, 3000);
 </script>
 </body>
 </html>

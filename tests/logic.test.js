@@ -13,7 +13,7 @@ function fakeEl() {
   return {
     value: "", innerHTML: "", textContent: "", hidden: false, style: { setProperty() {} }, max: "",
     classList: { toggle() {} }, addEventListener() {}, getAttribute() { return null; }, appendChild() {}, reset() {}, scrollIntoView() {},
-    getContext: () => new Proxy({}, { get: () => () => {} }), clientWidth: 600
+    getContext: () => new Proxy({}, { get: (_, k) => k === "measureText" ? () => ({ width: 50 }) : () => {} }), clientWidth: 600
   };
 }
 // opts: { v1, v2, clientId, fetch }
@@ -48,7 +48,8 @@ function sandbox(opts = {}) {
   chrono, inRange, ratingNow, normalize, mergeData, purgeTombstones, esc, todayStr, daysAgo, streak,
   renderEntries, renderGoals, addEntry, addGoal, removeRecord, updateRecord, renameProfile, resetAll,
   myEntries, myGoals, profile, syncNow, store,
-  ratingsByType, chartSeries, targetsFor, setTargets, restoreRecord, backupDue, lastRatingType
+  ratingsByType, chartSeries, targetsFor, setTargets, restoreRecord, backupDue, lastRatingType,
+  fromLichess, fromChesscom, importGames, importAll, setAccounts, ratingKey, keyLabel, renderImport, get importState() { return importState; }
 };`, ctx);
   return { t: ctx.__t, els, store };
 }
@@ -366,4 +367,141 @@ test("backup reminder: only with data, without sync, and when no export in 14 da
   assert.strictEqual(sandbox({ v1: V1, backup: { lastExport: Date.now() - 20 * 864e5 } }).t.backupDue(), true);
   assert.strictEqual(sandbox({ v1: V1, backup: { snoozeUntil: Date.now() + 864e5 } }).t.backupDue(), false);
   assert.strictEqual(sandbox({ v1: V1, sync: { enabled: true } }).t.backupDue(), false);
+});
+
+// ---------- Phase 4: Lichess / Chess.com import ----------
+const LI_GAME = (o = {}) => Object.assign({
+  id: "abcd1234", rated: true, variant: "standard", speed: "blitz", status: "resign",
+  createdAt: Date.UTC(2026, 10, 20, 18, 0), lastMoveAt: Date.UTC(2026, 10, 20, 18, 9),
+  players: { white: { user: { name: "KidChess" }, rating: 1500, ratingDiff: 6 }, black: { user: { name: "Rival" }, rating: 1520, ratingDiff: -6 } },
+  winner: "white", opening: { eco: "C50", name: "Italian Game" }
+}, o);
+const CC_GAME = (o = {}) => Object.assign({
+  url: "https://www.chess.com/game/live/123456", uuid: "u-123", rated: true, rules: "chess", time_class: "rapid", time_control: "600",
+  end_time: Date.UTC(2026, 10, 21, 17, 15) / 1000,
+  pgn: '[Event "Live Chess"]\n[UTCDate "2026.11.21"]\n[UTCTime "17:00:00"]\n',
+  eco: "https://www.chess.com/openings/Sicilian-Defense-Open",
+  white: { username: "Rival2", rating: 1210, result: "agreed" }, black: { username: "kidchess", rating: 1190, result: "agreed" }
+}, o);
+
+test("Lichess game becomes a game entry from the user's point of view", () => {
+  const { t } = sandbox();
+  const e = t.fromLichess(LI_GAME(), "kidchess", "son");
+  assert.strictEqual(e.id, "lichess-abcd1234");
+  assert.strictEqual(e.result, "win");
+  assert.strictEqual(e.rating, 1506, "rating after = rating + ratingDiff");
+  assert.strictEqual(e.ratingType, "blitz");
+  assert.strictEqual(e.opp, 1520);
+  assert.strictEqual(e.minutes, 9);
+  assert.strictEqual(e.source, "lichess");
+  assert.strictEqual(e.url, "https://lichess.org/abcd1234");
+  assert.ok(e.notes.includes("Rival") && e.notes.includes("Italian Game"));
+  assert.strictEqual(e.createdAt, new Date(Date.UTC(2026, 10, 20, 18, 9)).toISOString());
+  const asBlack = t.fromLichess(LI_GAME({ winner: undefined }), "Rival", "dad");
+  assert.strictEqual(asBlack.result, "draw");
+  assert.strictEqual(asBlack.rating, 1514);
+});
+
+test("Lichess: casual and correspondence games have no rating; variants, aborted and other people's games are skipped", () => {
+  const { t } = sandbox();
+  assert.strictEqual(t.fromLichess(LI_GAME({ rated: false }), "kidchess", "son").rating, null);
+  assert.strictEqual(t.fromLichess(LI_GAME({ speed: "correspondence" }), "kidchess", "son").ratingType, null);
+  assert.strictEqual(t.fromLichess(LI_GAME({ variant: "chess960" }), "kidchess", "son"), null);
+  assert.strictEqual(t.fromLichess(LI_GAME({ status: "aborted" }), "kidchess", "son"), null);
+  assert.strictEqual(t.fromLichess(LI_GAME(), "someoneelse", "son"), null);
+});
+
+test("Chess.com game becomes a game entry (draw codes, rating, opening, minutes from PGN)", () => {
+  const { t } = sandbox();
+  const e = t.fromChesscom(CC_GAME(), "KidChess", "son");
+  assert.strictEqual(e.id, "chesscom-u-123");
+  assert.strictEqual(e.result, "draw");
+  assert.strictEqual(e.rating, 1190);
+  assert.strictEqual(e.ratingType, "rapid");
+  assert.strictEqual(e.opp, 1210);
+  assert.strictEqual(e.minutes, 15);
+  assert.ok(e.notes.includes("Sicilian Defense Open"));
+  assert.strictEqual(t.fromChesscom(CC_GAME({ black: { username: "kidchess", rating: 1190, result: "timeout" } }), "kidchess", "son").result, "loss");
+  assert.strictEqual(t.fromChesscom(CC_GAME({ rules: "chess960" }), "kidchess", "son"), null);
+  assert.strictEqual(t.fromChesscom(CC_GAME({ time_class: "daily" }), "kidchess", "son").rating, null);
+});
+
+test("platform ratings are kept apart from manual ratings and from each other", () => {
+  const { t } = sandbox();
+  t.data.entries.push(
+    entry({ date: t.daysAgo(3), rating: 1200, ratingType: "rapid" }),
+    entry({ date: t.daysAgo(2), rating: 1500, ratingType: "rapid", source: "lichess" }),
+    entry({ date: t.daysAgo(1), rating: 1100, ratingType: "rapid", source: "chesscom" })
+  );
+  assert.strictEqual(t.chartSeries({ type: "all", compare: false }).map(s => s.type).join(), "rapid,lichess:rapid,chesscom:rapid");
+  assert.strictEqual(t.keyLabel("chesscom:rapid"), "Chess.com Rapid");
+  assert.strictEqual(t.lastRatingType(), "rapid", "the form's default ignores platform ratings");
+});
+
+test("source and game link survive normalize; only real platform links are kept", () => {
+  const { t } = sandbox();
+  const s = t.normalize({ schemaVersion: 2, profiles: [{ id: "son", accounts: { lichess: "Kid_Chess", chesscom: "bad name!" } }], entries: [
+    { id: "a", profileId: "son", date: "2026-01-02", source: "lichess", url: "https://lichess.org/abc" },
+    { id: "b", profileId: "son", date: "2026-01-02", source: "chesscom", url: "javascript:alert(1)" },
+    { id: "c", profileId: "son", date: "2026-01-02", source: "myspace" }] });
+  assert.strictEqual(s.entries[0].url, "https://lichess.org/abc");
+  assert.ok(!("url" in s.entries[1]));
+  assert.ok(!("source" in s.entries[2]));
+  assert.strictEqual(JSON.stringify(s.profiles.find(p => p.id === "son").accounts), JSON.stringify({ lichess: "Kid_Chess" }));
+});
+
+function fakePlatforms(liGames, ccMonths) {
+  const calls = [];
+  const fetch = async (url) => {
+    calls.push(url);
+    const ok = body => ({ ok: true, status: 200, json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
+    if (url.startsWith("https://lichess.org/api/games/user/")) {
+      const since = Number(new URL(url).searchParams.get("since"));
+      return ok(liGames.filter(g => g.lastMoveAt >= since).map(g => JSON.stringify(g)).join("\n") + "\n");
+    }
+    if (url.endsWith("/games/archives")) return ok({ archives: Object.keys(ccMonths).map(m => "https://api.chess.com/pub/player/kidchess/games/" + m) });
+    const m = url.match(/games\/(\d{4}\/\d{2})$/);
+    if (m) return ok({ games: ccMonths[m[1]] || [] });
+    return { ok: false, status: 404 };
+  };
+  return { fetch, calls };
+}
+
+test("import adds new games once, remembers where it got to, and never brings back a deleted game", async () => {
+  const now = Date.UTC(2026, 11, 1);
+  const li = [LI_GAME({ id: "g1", lastMoveAt: now - 10 * 864e5 }), LI_GAME({ id: "g2", lastMoveAt: now - 5 * 864e5 })];
+  const cc = { "2026/11": [CC_GAME({ uuid: "c1", end_time: (now - 8 * 864e5) / 1000 })], "2025/01": [CC_GAME({ uuid: "old", end_time: Date.UTC(2025, 0, 5) / 1000 })] };
+  const plat = fakePlatforms(li, cc);
+  const { t } = sandbox({ fetch: plat.fetch });
+  t.setAccounts("son", { lichess: "KidChess", chesscom: "kidchess" });
+  assert.strictEqual(await t.importGames("son", "lichess", now), 2);
+  assert.strictEqual(await t.importGames("son", "chesscom", now), 1, "only months since the first-import window");
+  assert.ok(!plat.calls.some(c => c.endsWith("2025/01")), "old months aren't downloaded");
+  assert.strictEqual(t.myEntries().length, 3);
+  // delete one, then import again: nothing new, deleted game stays deleted
+  t.removeRecord(t.data.entries, "lichess-g1");
+  assert.strictEqual(await t.importGames("son", "lichess", now), 0);
+  assert.strictEqual(t.myEntries().length, 2);
+  // a new game appears
+  li.push(LI_GAME({ id: "g3", lastMoveAt: now - 864e5 }));
+  assert.strictEqual(await t.importGames("son", "lichess", now), 1);
+  assert.ok(t.myEntries().some(e => e.id === "lichess-g3"));
+});
+
+test("an edit made in the app beats the same game imported on another device", () => {
+  const { t } = sandbox();
+  const imported = t.fromLichess(LI_GAME(), "kidchess", "son");
+  t.data.entries.push(imported);
+  t.updateRecord(t.data.entries, imported.id, { notes: "great endgame" });
+  const otherDevice = { schemaVersion: 2, profiles: [], entries: [json(t.fromLichess(LI_GAME(), "kidchess", "son"))], goals: [] };
+  const merged = t.mergeData(otherDevice, json(t.data));
+  assert.strictEqual(merged.entries.find(e => e.id === imported.id).notes, "great endgame");
+});
+
+test("a failed import shows the reason and changes nothing", async () => {
+  const { t, els } = sandbox({ fetch: async () => ({ ok: false, status: 404 }) });
+  t.setAccounts("son", { lichess: "nobody_here" });
+  await t.importAll(false);
+  assert.strictEqual(t.data.entries.length, 0);
+  assert.ok(els.importStatus.innerHTML.includes("not found"));
 });
