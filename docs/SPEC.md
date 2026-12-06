@@ -2,7 +2,7 @@
 
 Living reference for developing the app. Update this file in the same pull request as any change that alters behaviour, data format or scope.
 
-- **Status:** v3.0 (Drive sync, installable app, Phase 3 usability). Next: Phase 4, Lichess / chess.com import.
+- **Status:** v4.0 (Drive sync, installable app, usability, Lichess / Chess.com import). Next: Phase 5, insight.
 - **Owner:** edreijers-ship-it
 - **Main file:** `chess-progress-tracker.html`
 
@@ -110,6 +110,18 @@ Setup guide: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
 - `sw.js` service worker, registered only on `https://`: pages are network-first (updates arrive immediately) with the cached copy used offline; icons/manifest are cache-first; requests to other sites (Google sign-in, Drive) are never cached. Bump `CACHE` in `sw.js` when the list of cached files changes.
 - Install: Android Chrome → menu → *Install app* / *Add to Home screen*; iPhone Safari → Share → *Add to Home Screen*; desktop Chrome/Edge → install icon in the address bar.
 
+### 3.11 Import from Lichess and Chess.com
+- Panel *Online accounts*, per profile: Lichess and Chess.com usernames (stored on the profile record as `accounts`, synced). Saving usernames starts an import; *Import games now* imports on demand. An automatic import runs ~3 s after opening (after the first Drive sync) when the last one on this device is more than 6 hours old.
+- **APIs (public, no login, called from the browser):**
+  - Lichess: `GET https://lichess.org/api/games/user/{username}?since=…&max=300&opening=true&moves=false&perfType=…` with `Accept: application/x-ndjson`.
+  - Chess.com: `GET https://api.chess.com/pub/player/{username}/games/archives`, then each monthly archive since the last import, **one request at a time** (Chess.com rate-limits parallel requests).
+- **What is imported:** finished standard-chess games of that user (rated and casual). Variants (960 etc.), aborted games and games not played by the user are skipped. First import: last 90 days; later imports: games after the newest one seen (per device, `chessProgress.imports`). At most 300 games per platform per import.
+- **Mapping to an entry:** type `game`; date = local date of the game end; result from the user's side (Chess.com draw codes: agreed, repetition, stalemate, insufficient, 50move, timevsinsufficient); opponent rating; minutes (Lichess: first to last move; Chess.com: PGN start time to end time, else estimated from the time control); notes = "vs opponent · opening" (+ "· casual"); `source` = `lichess`/`chesscom`; `url` = link to the game.
+- **Ratings:** only for rated bullet/blitz/rapid/classical games (Lichess `ultraBullet` counts as bullet). Lichess = rating before + `ratingDiff`; Chess.com = the rating in the game record (after the game). Correspondence/daily games are imported without a rating.
+- **Platform ratings are separate:** rating key = platform + type ("Lichess Blitz", "Chess.com Rapid"), kept apart from each other and from manual ratings in the Current rating card, the chart filter and the chart lines. In the chart, colour = time control; marker shape = source (circle manual, square Lichess, diamond Chess.com). The form's default rating type only looks at manual ratings.
+- **No duplicates, edits win:** an imported entry's id is `lichess-<gameId>` / `chesscom-<uuid>`, so a game is added once, also across devices (merge by id). Games whose id already exists — including deleted ones (tombstones) — are skipped, so a deleted game stays deleted. `createdAt`/`updatedAt` = the game's end time, so edits or deletes made in the app always win over another device's import of the same game.
+- History shows a source badge linking to the game. Failures (unknown user, offline, rate limit) are shown in the panel and change nothing.
+
 ## 4. Data model
 
 ### 4.1 Storage
@@ -122,6 +134,7 @@ All reads/writes go through the `store` object (`load`, `save`, `loadActive`, `s
 | `chessProgress.active` | Selected profile tab | no |
 | `chessProgress.sync` | Sync settings: enabled, Drive file id, last sync, access token + expiry | no |
 | `chessProgress.backup` | Backup reminder: last export time, snooze-until | no |
+| `chessProgress.imports` | Per profile+platform: username, newest game seen, last check, games added | no |
 
 Each browser and each address (`file://` path or website) has its own storage. Use Export/Import, or Drive sync, to move data.
 
@@ -132,7 +145,8 @@ Each browser and each address (`file://` path or website) has its own storage. U
   "schemaVersion": 2,
   "profiles": [
     { "id": "son", "name": "Son", "updatedAt": "2026-12-05T20:00:00.000Z",
-      "targets": { "tactics": 5, "games": 3, "lessons": 1, "minutes": 120 } },   // optional
+      "targets": { "tactics": 5, "games": 3, "lessons": 1, "minutes": 120 },     // optional
+      "accounts": { "lichess": "name", "chesscom": "name" } },                  // optional
     { "id": "dad", "name": "Dad", "updatedAt": "1970-01-01T00:00:00.000Z" }
   ],
   "entries": [
@@ -147,6 +161,8 @@ Each browser and each address (`file://` path or website) has its own storage. U
       "opp": 1400,                       // number or null (games only)
       "rating": 1350,                    // number or null
       "ratingType": "rapid",             // rapid|blitz|classical|bullet|puzzle|fide|national|other; null without rating
+      "source": "lichess",               // only on imported games: lichess | chesscom
+      "url": "https://lichess.org/abcd1234", // only on imported games; must start with the platform's address
       "notes": "",
       "createdAt": "ISO time",           // when logged; orders same-day entries
       "updatedAt": "ISO time",           // last change; used by merge
@@ -190,7 +206,7 @@ Used by sync and import. For profiles, entries and goals separately: union by `i
 - Supported browsers: current Chrome, Edge, Firefox and Safari (desktop and mobile).
 
 ### Tests and CI
-- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping, rating types, chart series, targets, edit/undo, backup reminder) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
+- `tests/logic.test.js` loads the page's script into a Node sandbox with a fake DOM and tests the logic (ordering, date windows, rating, streak, validation, v1 migration, merge, tombstones, escaping, rating types, chart series, targets, edit/undo, backup reminder, Lichess/Chess.com game conversion and import against fake APIs) and sync against a fake Google Drive (create, merge, unreadable file, expired sign-in).
 - Run locally: `node --test tests/*.test.js` (Node 18+).
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests on every push and pull request to `main`.
 - Every bug fix should add a test that fails before the fix.
@@ -224,10 +240,10 @@ Placed before the usability work because it changes core parts of the app: where
 10. ✅ Weekly targets editable per profile.
 11. ✅ Backup reminder (e.g. "last export was 14 days ago"), shown only when Drive sync is off.
 
-### Phase 4 — Automatic data
-12. **Lichess import:** from a username, fetch games and rating history via the public API (no login needed).
-13. **Chess.com import:** monthly game archives and current ratings via the public API.
-14. Avoid duplicates when importing the same games twice (use the source game id).
+### Phase 4 — Automatic data ✅
+12. ✅ **Lichess import:** from a username, fetch games and rating history via the public API (no login needed).
+13. ✅ **Chess.com import:** monthly game archives and current ratings via the public API.
+14. ✅ Avoid duplicates when importing the same games twice (use the source game id).
 
 ### Phase 5 — Insight
 15. Tags for openings and mistake types (e.g. "hung a piece", "time trouble"), with a "most common mistakes this month" view.
@@ -243,6 +259,8 @@ Placed before the usability work because it changes core parts of the app: where
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **v4.0 (2026-12):** Phase 4. Import games from Lichess and Chess.com (usernames per player, automatic and on-demand import, no duplicates, platform ratings kept separate with own chart lines and marker shapes, links to games). Chart end labels no longer overlap; History scrolls sideways on narrow screens.
 
 - **v3.0 (2026-12):** Phase 3. Edit entries; undo delete (entries and goals); rename button; rating type per entry with one chart line per type; chart by date with compare-players option, legend, end labels and hover tooltips; per-profile weekly targets; backup reminder when sync is off.
 
