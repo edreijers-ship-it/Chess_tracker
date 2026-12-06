@@ -230,7 +230,7 @@
       <li>Rename a profile with the ✎ button next to the tabs (or double-click the tab).</li>
       <li>Fix a mistake with ✎ in the History table. Deleted something by accident? Click “Undo” in the message that appears.</li>
       <li>Pick the rating type (rapid, blitz, puzzle…) so each one gets its own line in the chart.</li>
-      <li>Add a Lichess and/or Chess.com username under “Online accounts” and your online games are imported automatically (rated and casual, standard chess). Their ratings get their own chart lines: squares for Lichess, diamonds for Chess.com.</li>
+      <li>Add a Lichess and/or Chess.com username under “Online accounts” and your online games are imported automatically (rated and casual, standard chess). From Lichess your puzzles are imported too: one Tactics entry per day with solved/failed counts and your puzzle rating. (Chess.com doesn't share puzzle data publicly.) Their ratings get their own chart lines: squares for Lichess, diamonds for Chess.com.</li>
     </ul>
   </details>
   <div class="toast" id="toast" hidden></div>
@@ -309,6 +309,7 @@ function cleanEntry(e, profileId, idx) {
   };
   if (Object.prototype.hasOwnProperty.call(SOURCES, e.source)) {
     out.source = e.source;
+    if (typeof e.importedAt === "string" && !isNaN(Date.parse(e.importedAt))) out.importedAt = new Date(e.importedAt).toISOString();
     if (typeof e.url === "string" && e.url.startsWith(SOURCE_URL[e.source])) out.url = e.url;
   }
   if (e.deleted) out.deleted = true;
@@ -975,6 +976,69 @@ async function fetchChesscomGames(username, sinceMs) {
   }
   return games.sort((a, b) => a.end_time - b.end_time).slice(-IMPORT_MAX);
 }
+// Lichess puzzles: one "tactics" entry per day with puzzle activity (id "lichess-puzzles-YYYY-MM-DD", UTC day).
+// Solved/failed counts come from the public activity feed (recent weeks only); the puzzle rating per day comes
+// from the public rating history, which goes back further. Minutes are estimated at 1 per puzzle.
+// Chess.com publishes no puzzle activity or current puzzle rating, so there is nothing to import there.
+function lichessPuzzleDays(ratingHistory, activity, fromDate) {
+  const days = {};
+  const puzzles = (Array.isArray(ratingHistory) ? ratingHistory : []).find(h => h && h.name === "Puzzles");
+  for (const pt of (puzzles && puzzles.points) || []) {
+    const date = pt[0] + "-" + pad2(pt[1] + 1) + "-" + pad2(pt[2]);
+    if (date >= fromDate) days[date] = { date, rating: posNum(pt[3]) };
+  }
+  for (const a of Array.isArray(activity) ? activity : []) {
+    const sc = a && a.puzzles && a.puzzles.score;
+    if (!sc || !a.interval) continue;
+    const date = new Date(a.interval.start).toISOString().slice(0, 10);
+    if (date < fromDate) continue;
+    const d = days[date] ||= { date, rating: null };
+    d.solved = (Number(sc.win) || 0) + (Number(sc.draw) || 0);
+    d.failed = Number(sc.loss) || 0;
+    if (sc.rp && posNum(sc.rp.after)) d.rating = sc.rp.after;
+  }
+  return Object.values(days).sort((a, b) => a.date < b.date ? -1 : 1);
+}
+function puzzleEntry(d, profileId) {
+  const t = d.date + "T00:00:00.000Z";
+  const counted = d.solved != null;
+  return { id: "lichess-puzzles-" + d.date, profileId, date: d.date, type: "tactics",
+    minutes: counted ? d.solved + d.failed : 0, puzzles: counted ? d.solved : 0, result: null, opp: null,
+    rating: d.rating, ratingType: d.rating ? "puzzle" : null,
+    notes: counted ? "Lichess puzzles: " + d.solved + " solved, " + d.failed + " failed" : "Lichess puzzles",
+    source: "lichess", url: "https://lichess.org/training/dashboard/30", createdAt: t, updatedAt: t };
+}
+async function importLichessPuzzles(profileId, username, now = Date.now()) {
+  const st = loadImportState(), key = profileId + ":lichess-puzzles";
+  const prev = st[key] && st[key].user === username.toLowerCase() ? st[key] : null;
+  // Always look at the last 2 days again, so puzzles solved later the same day are picked up.
+  const from = new Date((prev ? Math.min(prev.at, now) - 2 * 864e5 : now - IMPORT_FIRST_DAYS * 864e5)).toISOString().slice(0, 10);
+  const base = "https://lichess.org/api/user/" + encodeURIComponent(username);
+  const [hist, act] = await Promise.all([base + "/rating-history", base + "/activity"].map(async u => {
+    const r = await fetch(u);
+    if (r.status === 404) throw new Error("Lichess user “" + username + "” not found");
+    if (r.status === 429) throw new Error("Lichess asks to wait a minute (too many requests)");
+    if (!r.ok) throw new Error("Lichess error " + r.status);
+    return r.json();
+  }));
+  let changed = 0;
+  for (const d of lichessPuzzleDays(hist, act, from)) {
+    if (d.date > todayStr()) continue;
+    const e = puzzleEntry(d, profileId);
+    const cur = data.entries.find(x => x.id === e.id);
+    if (!cur) { data.entries.push(e); changed++; continue; }
+    // Update a day only if it was never edited or deleted in the app and the numbers changed.
+    const untouched = !cur.deleted && (cur.updatedAt === cur.createdAt || (cur.importedAt && cur.updatedAt === cur.importedAt));
+    if (untouched && (cur.puzzles !== e.puzzles || cur.rating !== e.rating || cur.minutes !== e.minutes)) {
+      const at = stamp();
+      Object.assign(cur, { minutes: e.minutes, puzzles: e.puzzles, rating: e.rating, ratingType: e.ratingType, notes: e.notes, updatedAt: at, importedAt: at });
+      changed++;
+    }
+  }
+  st[key] = { user: username.toLowerCase(), at: now, added: changed };
+  saveImportState(st);
+  return changed;
+}
 function loadImportState() { try { return JSON.parse(localStorage.getItem(IMPORT_KEY) || "{}"); } catch (e) { return {}; } }
 function saveImportState(st) { localStorage.setItem(IMPORT_KEY, JSON.stringify(st)); }
 const importState = { busy: false, messages: {} };
@@ -999,6 +1063,10 @@ async function importGames(profileId, source, now = Date.now()) {
   }
   st[key] = { user: username.toLowerCase(), last, at: now, added };
   saveImportState(st);
+  if (source === "lichess") {
+    added += await importLichessPuzzles(profileId, username, now);
+    const st2 = loadImportState(); st2[key].added = added; saveImportState(st2);
+  }
   return added;
 }
 // Import for every profile and platform that has a username. auto = only if the last import is old enough.
@@ -1020,7 +1088,7 @@ async function importAll(auto) {
   }
   importState.busy = false;
   const failed = jobs.some(([pid, src]) => importState.messages[pid + ":" + src]);
-  if (total) { commit(); showToast(total + (total === 1 ? " game" : " games") + " imported"); }
+  if (total) { commit(); showToast(total + (total === 1 ? " new item" : " new items") + " imported (games and puzzle days)"); }
   else renderImport();
   if (!auto && !total) showToast(failed ? "Import didn't work, see Online accounts" : "No new games");
 }
@@ -1049,7 +1117,7 @@ function renderImport() {
     else line += "not imported yet";
     lines.push(line);
   }
-  box.innerHTML = lines.length ? lines.join("<br>") : "Add a username to import your online games automatically (last " + IMPORT_FIRST_DAYS + " days at first, then new games).";
+  box.innerHTML = lines.length ? lines.join("<br>") : "Add a username to import your online games automatically (last " + IMPORT_FIRST_DAYS + " days at first, then new games). From Lichess your puzzle days and puzzle rating are imported too; Chess.com doesn't share puzzle data.";
 }
 
 // ===== Event wiring =====
