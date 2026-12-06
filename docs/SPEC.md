@@ -2,7 +2,7 @@
 
 Living reference for developing the app. Update this file in the same pull request as any change that alters behaviour, data format or scope.
 
-- **Status:** v4.0 (Drive sync, installable app, usability, Lichess / Chess.com import). Next: Phase 5, insight.
+- **Status:** v5.0 (Drive sync, installable app, usability, Lichess / Chess.com import, insight: players, mistake tags, openings, tournaments). Phases 2–5 done; next phase to be agreed.
 - **Owner:** edreijers-ship-it
 - **Main file:** `chess-progress-tracker.html`
 
@@ -30,10 +30,12 @@ Help a parent and child (two players) build a steady chess training habit and se
 
 Today there are exactly two fixed profiles, internally `son` and `dad`, with display names the user can rename.
 
-## 3. Current features (v2.0)
+## 3. Current features (v5.0)
 
 ### 3.1 Profiles
-- Two tabs in the header. Clicking one switches the active profile; its accent colour changes the UI (son blue `#2563eb`, dad green `#059669`).
+- One tab per player in the header (Son and Dad by default). Clicking one switches the active profile; its accent colour changes the UI. Each player gets the first free colour of `PROFILE_COLORS` (blue `#2563eb`, green `#059669`, violet, orange, pink, teal, olive, amber), stored as an index in `profile.color` so it is the same on every device.
+- **＋** adds a player (name prompt, up to 8 players; the button hides at 8). Tabs are ordered by `createdAt`.
+- **🗑** removes the selected player after a confirm: the profile becomes a tombstone (their entries and goals stay stored but are hidden), with **Undo** for 7 seconds. The last remaining player can't be removed.
 - Rename with the ✎ button next to the tabs (renames the selected profile; works on phones) or by double-clicking a tab. Max 40 characters.
 - The selected tab is a per-device setting (`chessProgress.active`), not synced.
 
@@ -50,6 +52,11 @@ Fields:
 | Opponent rating | game | Optional. Saved only for games. |
 | Rating after session | all | Optional. Feeds "Current rating" and the chart. |
 | Rating type | all | `rapid`, `blitz`, `classical`, `bullet`, `puzzle`, `fide`, `national`, `other`. Saved only when a rating is entered. Defaults to the type of the profile's most recent rating (else rapid). |
+| Tournament name | tournament | Optional, ≤ 60 chars (`tName`). |
+| Points scored / Rounds | tournament | `rounds` whole number 1–50; `score` in steps of 0.5 and ≤ rounds (form refuses otherwise; `normalize()` drops an invalid score). |
+| Performance rating | tournament | Optional (`perf`). |
+| Opening | game | Optional, ≤ 60 chars; suggestions from openings already used. Imported games fill it from Lichess/Chess.com. |
+| Mistakes / tags | all | One-tap chips: hung a piece, missed tactic, time trouble, opening trouble, calculation error, endgame technique, didn't castle, lost focus; plus own tags (type + Enter). Saved lowercase, unique, ≤ 30 chars, max 8. |
 | Notes | all | Free text. |
 
 **Editing:** ✎ in History loads the entry into this form (title "Edit entry", buttons *Save changes* / *Cancel*). Saving updates the same record (same `id` and `createdAt`, new `updatedAt`). Switching profile cancels the edit.
@@ -65,7 +72,7 @@ All "Nd" windows cover the last N calendar days **including today**, and ignore 
 ### 3.4 Rating chart
 - Points are placed by **date** (time axis), y = rating. Future-dated entries are left out.
 - **One line per rating type**, coloured by type in a fixed order (rapid blue `#257de0`, blitz orange `#f47230`, classical aqua `#00b894`, bullet yellow `#f2a600`, puzzle pink `#ee7fac`, FIDE green `#008a17`, national violet `#6a4ce2`, other red `#ec4647`). Colour follows the type, never its position. The palette passes the colour-blind separation check; because some colours are light on white, lines always carry a legend/labels and History is the table view.
-- Controls: *Rating type* (All types, or only the types that have data) and *Compare with <other player>*. The compared player's lines are dashed with hollow markers.
+- Controls: *Rating type* (All types, or only the types that have data) and *Compare with* (a dropdown: nobody, or any other player). The compared player's lines are dashed with hollow markers.
 - With 2+ lines a legend is shown, and with up to 4 lines each line is also labelled at its end. One line: no legend.
 - Hover/tap a point: tooltip with date, player, type and rating.
 
@@ -85,7 +92,7 @@ A tick appears when the target is met.
 Free-text goals per profile; tick to complete, ✕ to delete (with *Undo*).
 
 ### 3.7 History
-Table of all entries, newest first. Entries on the same date appear in reverse logging order (`createdAt`). Rating column shows the value and type. ✎ edits (3.2). ✕ deletes immediately (kept as a tombstone, see 4.2) and shows a message with **Undo** for 7 seconds; undo restores the record with a new `updatedAt`, so the restore also syncs.
+Table of all entries, newest first. The notes column shows the opening and tags as small chips before the note; tournament details show name, score/rounds and performance. Entries on the same date appear in reverse logging order (`createdAt`). Rating column shows the value and type. ✎ edits (3.2). ✕ deletes immediately (kept as a tombstone, see 4.2) and shows a message with **Undo** for 7 seconds; undo restores the record with a new `updatedAt`, so the restore also syncs.
 
 ### 3.8 Backup
 - **Export JSON:** downloads `chess-progress-YYYY-MM-DD.json` with the full v2 data (tombstones included).
@@ -124,6 +131,13 @@ Setup guide: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
 - **Chess.com puzzles:** not imported. The public API has no puzzle activity and no current puzzle rating (only highest/lowest).
 - History shows a source badge linking to the game. Failures (unknown user, offline, rate limit) are shown in the panel and change nothing.
 
+### 3.12 Patterns
+Panel with a period selector (last 30 days, 90 days, 12 months, all time; default 30, per-session) for the selected player:
+- **Most common mistakes:** count of each tag, highest first, as a bar list (top 8).
+- **Results by opening:** games only, grouped by opening (case-insensitive): games, W/D/L and score % (win 1, draw ½), most played first (top 8).
+- **Tournaments:** date, name, score/rounds, performance, newest first.
+The *Tournaments 30d* card's sub-line shows the latest tournament result, e.g. "last: 3.5/5, perf 1310".
+
 ## 4. Data model
 
 ### 4.1 Storage
@@ -147,6 +161,9 @@ Each browser and each address (`file://` path or website) has its own storage. U
   "schemaVersion": 2,
   "profiles": [
     { "id": "son", "name": "Son", "updatedAt": "2026-12-05T20:00:00.000Z",
+      "color": 0,                                                               // index into PROFILE_COLORS
+      "createdAt": "1970-01-01T00:00:00.000Z",                                  // orders the tabs
+      "deleted": true,                                                          // only on removed players
       "targets": { "tactics": 5, "games": 3, "lessons": 1, "minutes": 120 },     // optional
       "accounts": { "lichess": "name", "chesscom": "name" } },                  // optional
     { "id": "dad", "name": "Dad", "updatedAt": "1970-01-01T00:00:00.000Z" }
@@ -166,6 +183,11 @@ Each browser and each address (`file://` path or website) has its own storage. U
       "source": "lichess",               // only on imported games: lichess | chesscom
       "url": "https://lichess.org/abcd1234", // only on imported games; must start with the platform's address
       "importedAt": "ISO time",          // only on imported Lichess puzzle days: time of the last automatic update
+      "opening": "Italian Game",         // optional, games, ≤ 60 chars
+      "tags": ["time trouble"],          // optional, lowercase, unique, ≤ 30 chars, max 8
+      "tName": "Club Open",              // tournament only, optional
+      "rounds": 5, "score": 3.5,         // tournament only, optional; score in 0.5 steps ≤ rounds
+      "perf": 1420,                      // tournament only, optional
       "notes": "",
       "createdAt": "ISO time",           // when logged; orders same-day entries
       "updatedAt": "ISO time",           // last change; used by merge
@@ -181,7 +203,7 @@ Each browser and each address (`file://` path or website) has its own storage. U
 - **Ordering:** chronological views sort by `date`, then `createdAt`, then `id`.
 - **Timestamps** come from `stamp()`, which never returns the same value twice on a device.
 - **Tombstones:** deleting sets `deleted: true` and a new `updatedAt`; the record is hidden everywhere. Tombstones older than 90 days are purged. (A device offline for more than 90 days could bring a deleted record back; accepted.)
-- **Profiles:** `son` and `dad` always exist; other ids are kept but not shown yet (ready for "any number of profiles").
+- **Profiles:** `son` and `dad` are created on first run; more can be added (ids from `uid()`). A removed profile is a tombstone; its entries keep their `profileId` so Undo brings everything back. Imported games no longer put the opening in `notes`; it goes in `opening`.
 
 ### 4.3 Validation and migration (`normalize()`)
 Used on load, import and every Drive read. Returns clean v2 data or `null` (rejected).
@@ -216,7 +238,8 @@ Used by sync and import. For profiles, entries and goals separately: union by `i
 
 ## 6. Known limitations
 
-- Exactly two profiles, hard-coded as `son` / `dad`.
+- Games imported before v5.0 have the opening in their notes, not in the Opening field, so they don't appear under "Results by opening".
+- A removed player's tombstone is purged after 90 days like any other; their entries then stay stored but unreachable (a later clean-up could delete them).
 - Entries logged before v3.0 that have a rating get type "Other"; edit them to set the real type.
 - Without Drive sync, data can be lost if the browser clears storage (for example iOS Safari after a period of not opening the page) or the file is moved.
 - Drive sign-in lasts about an hour, then needs one click to renew.
@@ -248,10 +271,10 @@ Placed before the usability work because it changes core parts of the app: where
 13. ✅ **Chess.com import:** monthly game archives and current ratings via the public API.
 14. ✅ Avoid duplicates when importing the same games twice (use the source game id).
 
-### Phase 5 — Insight
-15. Tags for openings and mistake types (e.g. "hung a piece", "time trouble"), with a "most common mistakes this month" view.
-16. Tournament results (score, performance rating).
-17. Any number of profiles (data model is ready from Phase 2).
+### Phase 5 — Insight ✅
+15. ✅ Tags for openings and mistake types (e.g. "hung a piece", "time trouble"), with a "most common mistakes" view (3.12).
+16. ✅ Tournament results (score, rounds, performance rating).
+17. ✅ Any number of profiles (up to 8), with compare-with-any-player on the chart.
 
 ## 8. Definition of done (for any change)
 
@@ -262,6 +285,8 @@ Placed before the usability work because it changes core parts of the app: where
 - Works offline from a double-clicked file.
 
 ## 9. Changelog
+
+- **v5.0 (2026-12):** Phase 5. Add/remove players (up to 8, own colours, undo); chart compares with any player; opening field and mistake tags on entries; Patterns panel (most common mistakes, results by opening, tournaments); tournament name, score, rounds and performance; imported games store their opening in its own field.
 
 - **v4.1 (2026-12):** Lichess puzzle import: daily Tactics entries with solved/failed counts and a "Lichess Puzzle" rating line.
 
