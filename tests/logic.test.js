@@ -49,7 +49,8 @@ function sandbox(opts = {}) {
   renderEntries, renderGoals, addEntry, addGoal, removeRecord, updateRecord, renameProfile, resetAll,
   myEntries, myGoals, profile, syncNow, store,
   ratingsByType, chartSeries, targetsFor, setTargets, restoreRecord, backupDue, lastRatingType,
-  fromLichess, fromChesscom, importGames, lichessPuzzleDays, importAll, setAccounts, ratingKey, keyLabel, renderImport, get importState() { return importState; }
+  fromLichess, fromChesscom, importGames, lichessPuzzleDays, importAll, setAccounts, ratingKey, keyLabel, renderImport, get importState() { return importState; },
+  liveProfiles, addProfile, removeProfile, profileColor, otherProfiles, mistakeCounts, openingStats, tournaments, knownOpenings, renderInsight, cleanTags
 };`, ctx);
   return { t: ctx.__t, els, store };
 }
@@ -322,12 +323,12 @@ test("chart series: one per type, filter by type, compare adds the other player'
     entry({ date: t.daysAgo(1), rating: 1250, ratingType: "rapid" }),
     entry({ date: t.daysAgo(2), rating: 1500, ratingType: "rapid", profileId: "dad" })
   );
-  const all = t.chartSeries({ type: "all", compare: false });
+  const all = t.chartSeries({ type: "all", compare: "" });
   assert.strictEqual(all.map(s => s.type).join(), "rapid,blitz");
   assert.strictEqual(all[0].points.length, 2);
   assert.ok(all[0].points[0].t < all[0].points[1].t, "points placed by date");
-  assert.strictEqual(t.chartSeries({ type: "blitz", compare: false }).length, 1);
-  const cmp = t.chartSeries({ type: "rapid", compare: true });
+  assert.strictEqual(t.chartSeries({ type: "blitz", compare: "" }).length, 1);
+  const cmp = t.chartSeries({ type: "rapid", compare: "dad" });
   assert.strictEqual(cmp.map(s => s.profileId + (s.dashed ? "-dashed" : "")).join(), "son,dad-dashed");
 });
 
@@ -395,7 +396,7 @@ test("Lichess game becomes a game entry from the user's point of view", () => {
   assert.strictEqual(e.minutes, 9);
   assert.strictEqual(e.source, "lichess");
   assert.strictEqual(e.url, "https://lichess.org/abcd1234");
-  assert.ok(e.notes.includes("Rival") && e.notes.includes("Italian Game"));
+  assert.ok(e.notes.includes("Rival")); assert.strictEqual(e.opening, "Italian Game");
   assert.strictEqual(e.createdAt, new Date(Date.UTC(2026, 10, 20, 18, 9)).toISOString());
   const asBlack = t.fromLichess(LI_GAME({ winner: undefined }), "Rival", "dad");
   assert.strictEqual(asBlack.result, "draw");
@@ -420,7 +421,7 @@ test("Chess.com game becomes a game entry (draw codes, rating, opening, minutes 
   assert.strictEqual(e.ratingType, "rapid");
   assert.strictEqual(e.opp, 1210);
   assert.strictEqual(e.minutes, 15);
-  assert.ok(e.notes.includes("Sicilian Defense Open"));
+  assert.strictEqual(e.opening, "Sicilian Defense Open");
   assert.strictEqual(t.fromChesscom(CC_GAME({ black: { username: "kidchess", rating: 1190, result: "timeout" } }), "kidchess", "son").result, "loss");
   assert.strictEqual(t.fromChesscom(CC_GAME({ rules: "chess960" }), "kidchess", "son"), null);
   assert.strictEqual(t.fromChesscom(CC_GAME({ time_class: "daily" }), "kidchess", "son").rating, null);
@@ -433,7 +434,7 @@ test("platform ratings are kept apart from manual ratings and from each other", 
     entry({ date: t.daysAgo(2), rating: 1500, ratingType: "rapid", source: "lichess" }),
     entry({ date: t.daysAgo(1), rating: 1100, ratingType: "rapid", source: "chesscom" })
   );
-  assert.strictEqual(t.chartSeries({ type: "all", compare: false }).map(s => s.type).join(), "rapid,lichess:rapid,chesscom:rapid");
+  assert.strictEqual(t.chartSeries({ type: "all", compare: "" }).map(s => s.type).join(), "rapid,lichess:rapid,chesscom:rapid");
   assert.strictEqual(t.keyLabel("chesscom:rapid"), "Chess.com Rapid");
   assert.strictEqual(t.lastRatingType(), "rapid", "the form's default ignores platform ratings");
 });
@@ -543,4 +544,83 @@ test("Lichess puzzles: one tactics entry per day with counts and puzzle rating; 
   plat.activity[0].puzzles.score.win = 30;
   await t.importGames("son", "lichess", now + 7200e3);
   assert.strictEqual(day("2026-12-05").deleted, true);
+});
+
+// ---------- Phase 5: players, tags, patterns, tournaments ----------
+test("players: add up to 8 with distinct colours, remove with undo, never the last one", () => {
+  const { t } = sandbox();
+  assert.strictEqual(t.liveProfiles().length, 2);
+  const id = t.addProfile("Mum");
+  assert.strictEqual(t.liveProfiles().map(p => p.name).join(), "Son,Dad,Mum");
+  const colors = new Set(t.liveProfiles().map(p => t.profileColor(p.id)));
+  assert.strictEqual(colors.size, 3);
+  for (let i = 0; i < 10; i++) t.addProfile("P" + i);
+  assert.strictEqual(t.liveProfiles().length, 8);
+  t.active = id;
+  t.removeProfile(id);
+  assert.ok(!t.liveProfiles().some(p => p.id === id));
+  assert.notStrictEqual(t.active, id, "switches away from a removed player");
+  assert.ok(t.data.profiles.find(p => p.id === id).deleted, "kept as tombstone for sync");
+  t.restoreRecord(t.data.profiles, id);
+  assert.ok(t.liveProfiles().some(p => p.id === id));
+  for (const p of t.liveProfiles().slice(1)) t.removeProfile(p.id);
+  t.removeProfile(t.liveProfiles()[0].id);
+  assert.strictEqual(t.liveProfiles().length, 1, "the last player can't be removed");
+});
+
+test("players: extra profiles and their colours survive normalize and merge", () => {
+  const { t } = sandbox();
+  const id = t.addProfile("Mum");
+  const back = t.normalize(json(t.data));
+  const p = back.profiles.find(x => x.id === id);
+  assert.strictEqual(p.name, "Mum");
+  assert.strictEqual(p.color, t.data.profiles.find(x => x.id === id).color);
+  const merged = t.mergeData(t.normalize({ schemaVersion: 2, profiles: [{ id: "son", name: "Son", updatedAt: iso(0) }], entries: [], goals: [] }), back);
+  assert.ok(merged.profiles.some(x => x.id === id));
+});
+
+test("tags and opening are cleaned: lowercase, unique, at most 8, length limits", () => {
+  const { t } = sandbox();
+  assert.strictEqual(t.cleanTags([" Time Trouble ", "time trouble", "", 5, "a", "b", "c", "d", "e", "f", "g", "h"]).join("|"), "time trouble|a|b|c|d|e|f|g");
+  const d = t.normalize({ schemaVersion: 2, profiles: [{ id: "son", name: "S" }], entries: [entry({ date: "2026-11-01", type: "game", result: "win", opening: "x".repeat(80), tags: ["Hung a piece"] })], goals: [] });
+  assert.strictEqual(d.entries[0].opening.length, 60);
+  assert.strictEqual(d.entries[0].tags.join(), "hung a piece");
+  const plain = t.normalize({ schemaVersion: 2, profiles: [{ id: "son", name: "S" }], entries: [entry({ date: "2026-11-01", opening: "  ", tags: [] })], goals: [] });
+  assert.ok(!("opening" in plain.entries[0]) && !("tags" in plain.entries[0]));
+});
+
+test("patterns: most common mistakes and results by opening for the chosen period", () => {
+  const { t } = sandbox();
+  t.data.entries.push(
+    entry({ date: t.daysAgo(1), type: "game", result: "win", opening: "Italian Game", tags: ["time trouble"] }),
+    entry({ date: t.daysAgo(2), type: "game", result: "draw", opening: "italian game", tags: ["time trouble", "hung a piece"] }),
+    entry({ date: t.daysAgo(3), type: "game", result: "loss", opening: "Sicilian Defense", tags: ["time trouble"] }),
+    entry({ date: t.daysAgo(60), type: "game", result: "loss", opening: "Sicilian Defense", tags: ["hung a piece"] }),
+    entry({ date: t.daysAgo(1), type: "game", result: "win", opening: "London", profileId: "dad", tags: ["lost focus"] }),
+    entry({ date: t.daysAgo(1), type: "game", result: "win", opening: "London", deleted: true, tags: ["lost focus"] }));
+  const m30 = t.mistakeCounts(30);
+  assert.strictEqual(m30.map(m => m.tag + ":" + m.count).join(), "time trouble:3,hung a piece:1");
+  assert.strictEqual(t.mistakeCounts(90).find(m => m.tag === "hung a piece").count, 2);
+  const op = t.openingStats(30);
+  assert.strictEqual(op[0].opening, "Italian Game");
+  assert.strictEqual(op[0].games + "/" + op[0].w + "/" + op[0].d + "/" + op[0].l + "/" + op[0].score, "2/1/1/0/75");
+  assert.strictEqual(t.openingStats(0).find(o => o.opening === "Sicilian Defense").games, 2);
+  t.renderInsight();
+});
+
+test("tournaments keep name, score, rounds and performance; invalid scores are dropped", () => {
+  const { t } = sandbox();
+  const base = { schemaVersion: 2, profiles: [{ id: "son", name: "S" }], goals: [] };
+  const d = t.normalize({ ...base, entries: [
+    entry({ id: "ok", date: "2026-11-01", type: "tournament", tName: "Club Open", score: 3.5, rounds: 5, perf: 1420 }),
+    entry({ id: "bad", date: "2026-11-02", type: "tournament", score: 6, rounds: 5 }),
+    entry({ id: "half", date: "2026-11-03", type: "tournament", score: 2.3, rounds: 5 }),
+    entry({ id: "notT", date: "2026-11-04", type: "game", result: "win", score: 1, rounds: 1, tName: "x" })] });
+  const by = id => d.entries.find(e => e.id === id);
+  assert.strictEqual([by("ok").tName, by("ok").score, by("ok").rounds, by("ok").perf].join(), "Club Open,3.5,5,1420");
+  assert.ok(by("bad").rounds === 5 && !("score" in by("bad")));
+  assert.ok(!("score" in by("half")));
+  assert.ok(!("tName" in by("notT")) && !("rounds" in by("notT")));
+  t.data = d;
+  assert.strictEqual(t.tournaments(0)[0].id, "half", "newest first");
 });

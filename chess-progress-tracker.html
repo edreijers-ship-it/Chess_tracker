@@ -18,7 +18,7 @@
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
   header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
   h1 { font-size: 18px; margin: 0; }
-  .tabs { display: flex; gap: 8px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .tab { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px; padding: 7px 16px; font-size: 14px; cursor: pointer; }
   .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .actions { display: flex; gap: 8px; }
@@ -96,6 +96,20 @@
   .banner { background: #fffbeb; border: 1px solid #fde68a; color: #78350f; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .banner button { border: 1px solid #fcd34d; background: #fff; border-radius: 8px; padding: 5px 10px; font-size: 13px; }
   .banner .linkbtn { color: #78350f; border: none; background: none; text-decoration: underline; }
+  .tag-field { margin-bottom: 10px; }
+  .tag-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .chip { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 12px; }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #fTagNew { width: 100%; padding: 6px 9px; font: inherit; font-size: 13px; border: 1px solid var(--border); border-radius: 8px; }
+  .tag { display: inline-block; font-size: 11px; color: #374151; background: #eef0f3; border-radius: 999px; padding: 1px 7px; margin: 1px 3px 1px 0; white-space: nowrap; }
+  .tag.opening { background: #e8f0fe; color: #1e40af; }
+  .insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+  .insight-grid h3 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .barrow { display: grid; grid-template-columns: minmax(90px, 40%) 1fr 28px; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
+  .barrow .bar { height: 8px; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
+  .barrow .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .insight-grid td.num, .insight-grid th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1f2430; color: #fff; border-radius: 10px; padding: 10px 14px; font-size: 14px; display: flex; gap: 14px; align-items: center; box-shadow: 0 4px 16px rgba(0,0,0,.2); z-index: 10; }
   .toast button { border: none; background: none; color: #93c5fd; font-weight: 600; font-size: 14px; padding: 0; }
 </style>
@@ -104,9 +118,10 @@
 <header>
   <h1>Chess Progress Tracker</h1>
   <div class="tabs">
-    <button class="tab" id="tab-son" title="Double-click to rename"></button>
-    <button class="tab" id="tab-dad" title="Double-click to rename"></button>
-    <button class="tab-edit" id="renameBtn" title="Rename this profile" aria-label="Rename this profile">✎</button>
+    <span id="tabList" class="tabs"></span>
+    <button class="tab-edit" id="renameBtn" title="Rename this player" aria-label="Rename this player">✎</button>
+    <button class="tab-edit" id="addProfileBtn" title="Add a player" aria-label="Add a player">＋</button>
+    <button class="tab-edit" id="removeProfileBtn" title="Remove this player" aria-label="Remove this player">🗑</button>
   </div>
   <div class="sync" id="sync" hidden></div>
   <div class="actions">
@@ -149,6 +164,21 @@
           </label>
           <label>Opponent rating <input type="number" id="fOpp" min="0" placeholder="optional"></label>
         </div>
+        <div id="wrapTournament" hidden>
+          <label>Tournament name <input type="text" id="fTName" maxlength="60" placeholder="e.g. Riga Junior Open"></label>
+          <div class="row2">
+            <label>Points scored <input type="number" id="fTScore" min="0" step="0.5" placeholder="e.g. 3.5"></label>
+            <label>Rounds <input type="number" id="fTRounds" min="1" step="1" placeholder="e.g. 5"></label>
+          </div>
+          <label>Performance rating <input type="number" id="fTPerf" min="0" placeholder="optional"></label>
+        </div>
+        <label id="wrapOpening" hidden>Opening <input type="text" id="fOpening" maxlength="60" list="openingList" placeholder="e.g. Italian Game"></label>
+        <datalist id="openingList"></datalist>
+        <div class="tag-field">
+          <span class="tag-label">Mistakes / tags</span>
+          <div class="chips" id="tagChips"></div>
+          <input type="text" id="fTagNew" maxlength="30" placeholder="add your own tag and press Enter">
+        </div>
         <div class="row2">
           <label>Rating after session <input type="number" id="fRating" min="0" placeholder="optional — for the chart"></label>
           <label>Rating type
@@ -175,7 +205,7 @@
       <h2>Rating over time</h2>
       <div class="chart-controls">
         <label>Rating type <select id="chartType"></select></label>
-        <label><input type="checkbox" id="chartCompare"> Compare with <span id="compareName"></span></label>
+        <label>Compare with <select id="chartCompare"></select></label>
       </div>
       <div class="chart-wrap">
         <canvas id="chart" role="img" aria-label="Rating over time chart. All values are also listed in History."></canvas>
@@ -207,6 +237,18 @@
     </div>
   </section>
   <section class="panel">
+    <div class="panel-head"><h2>Patterns</h2>
+      <label class="chart-controls" style="margin:0">Period
+        <select id="insightPeriod"><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option><option value="0">All time</option></select>
+      </label>
+    </div>
+    <div class="insight-grid">
+      <div><h3>Most common mistakes</h3><div id="mistakeList"></div></div>
+      <div><h3>Results by opening</h3><div id="openingTable"></div></div>
+      <div><h3>Tournaments</h3><div id="tournamentTable"></div></div>
+    </div>
+  </section>
+  <section class="panel">
     <div class="panel-head"><h2>Online accounts</h2><button class="linkbtn" id="importNow">Import games now</button></div>
     <form class="accounts-form" id="accountsForm">
       <label>Lichess username <input type="text" id="aLichess" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="optional"></label>
@@ -230,6 +272,8 @@
       <li>Rename a profile with the ✎ button next to the tabs (or double-click the tab).</li>
       <li>Fix a mistake with ✎ in the History table. Deleted something by accident? Click “Undo” in the message that appears.</li>
       <li>Pick the rating type (rapid, blitz, puzzle…) so each one gets its own line in the chart.</li>
+      <li>Tag what went wrong (“time trouble”, “hung a piece”…) and note the opening of your games. The Patterns panel then shows your most common mistakes, how you score with each opening, and your tournament results.</li>
+      <li>Add more players with ＋ next to the tabs; 🗑 removes the selected player (with Undo).</li>
       <li>Add a Lichess and/or Chess.com username under “Online accounts” and your online games are imported automatically (rated and casual, standard chess). From Lichess your puzzles are imported too: one Tactics entry per day with solved/failed counts and your puzzle rating. (Chess.com doesn't share puzzle data publicly.) Their ratings get their own chart lines: squares for Lichess, diamonds for Chess.com.</li>
     </ul>
   </details>
@@ -254,7 +298,9 @@ const EPOCH = "1970-01-01T00:00:00.000Z";
 const MIGRATED = Date.UTC(2000, 0, 1);   // base time for records migrated from v1
 const PROFILE_IDS = ["son", "dad"];
 const DEFAULT_NAMES = { son: "Son", dad: "Dad" };
-const COLORS = { son: "#2563eb", dad: "#059669" };
+// Accent colour per player, chosen once when the player is created (stored as an index on the profile).
+const PROFILE_COLORS = ["#2563eb", "#059669", "#7c3aed", "#c2410c", "#be185d", "#0e7490", "#4d7c0f", "#b45309"];
+const MAX_PROFILES = 8;
 const TYPE_LABELS = { tactics: "Tactics", game: "Game", lesson: "Lesson", tournament: "Tournament", other: "Other" };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Rating types in a fixed order; colours are a validated categorical palette, assigned by type (never by rank).
@@ -268,6 +314,9 @@ const IMPORT_KEY = "chessProgress.imports";  // device only: { "son:lichess": { 
 const IMPORT_FIRST_DAYS = 90;                // first import looks back this far
 const IMPORT_AUTO_HOURS = 6;                 // automatic import at most this often
 const IMPORT_MAX = 300;                      // games per import and platform
+// Mistake tags offered as one-tap chips; players can add their own.
+const MISTAKE_TAGS = ["hung a piece", "missed tactic", "time trouble", "opening trouble", "calculation error", "endgame technique", "didn't castle", "lost focus"];
+const MAX_TAGS = 8;
 const DEFAULT_TARGETS = { tactics: 5, games: 3, lessons: 1, minutes: 120 };
 const BACKUP_KEY = "chessProgress.backup";   // { lastExport, snoozeUntil } — device only
 const BACKUP_DAYS = 14;
@@ -290,7 +339,7 @@ function stamp() { lastStamp = Math.max(Date.now(), lastStamp + 1); return new D
 // { schemaVersion: 2, profiles: [{id, name, updatedAt}], entries: [...], goals: [...] }
 // Every entry/goal has profileId, createdAt, updatedAt and, once deleted, deleted: true (tombstone).
 function emptyData() {
-  return { schemaVersion: 2, profiles: PROFILE_IDS.map(id => ({ id, name: DEFAULT_NAMES[id], updatedAt: EPOCH })), entries: [], goals: [] };
+  return { schemaVersion: 2, profiles: PROFILE_IDS.map((id, i) => ({ id, name: DEFAULT_NAMES[id], color: i, createdAt: new Date(i).toISOString(), updatedAt: EPOCH })), entries: [], goals: [] };
 }
 function cleanEntry(e, profileId, idx) {
   if (!e || typeof e !== "object" || !DATE_RE.test(e.date)) return null;
@@ -307,6 +356,19 @@ function cleanEntry(e, profileId, idx) {
     notes: typeof e.notes === "string" ? e.notes : "",
     createdAt, updatedAt: isoOr(e.updatedAt, createdAt)
   };
+  const opening = cleanText(e.opening, 60);
+  if (opening) out.opening = opening;
+  const tags = cleanTags(e.tags);
+  if (tags.length) out.tags = tags;
+  if (type === "tournament") {
+    const tName = cleanText(e.tName, 60); if (tName) out.tName = tName;
+    const rounds = Number(e.rounds), score = Number(e.score);
+    if (Number.isInteger(rounds) && rounds >= 1 && rounds <= 50) {
+      out.rounds = rounds;
+      if (Number.isFinite(score) && score >= 0 && score <= rounds && Number.isInteger(score * 2)) out.score = score;
+    }
+    const perf = posNum(e.perf); if (perf) out.perf = perf;
+  }
   if (Object.prototype.hasOwnProperty.call(SOURCES, e.source)) {
     out.source = e.source;
     if (typeof e.importedAt === "string" && !isNaN(Date.parse(e.importedAt))) out.importedAt = new Date(e.importedAt).toISOString();
@@ -320,6 +382,15 @@ function cleanGoal(g, profileId, idx) {
   const createdAt = isoOr(g.createdAt, new Date(MIGRATED + idx).toISOString());
   const out = { id: String(g.id || uid()), profileId: String(profileId), text: g.text, done: !!g.done, createdAt, updatedAt: isoOr(g.updatedAt, createdAt) };
   if (g.deleted) out.deleted = true;
+  return out;
+}
+function cleanText(v, max) { return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : ""; }
+function cleanTags(v) {
+  const out = [];
+  for (const t of Array.isArray(v) ? v : []) {
+    const tag = cleanText(t, 30).toLowerCase();
+    if (tag && !out.includes(tag) && out.length < MAX_TAGS) out.push(tag);
+  }
   return out;
 }
 function cleanTargets(t) {
@@ -344,7 +415,11 @@ function normalize(raw) {
     if (!Array.isArray(raw.profiles)) return null;
     for (const p of raw.profiles) {
       if (!p || typeof p !== "object" || typeof p.id !== "string") continue;
-      const rec = { id: p.id, name: cleanName(p.name, DEFAULT_NAMES[p.id] || p.id), updatedAt: isoOr(p.updatedAt, EPOCH) };
+      const def = out.profiles.find(x => x.id === p.id);
+      const rec = { id: p.id, name: cleanName(p.name, DEFAULT_NAMES[p.id] || p.id),
+        color: Number.isInteger(p.color) && p.color >= 0 && p.color < PROFILE_COLORS.length ? p.color : (def ? def.color : out.profiles.length % PROFILE_COLORS.length),
+        createdAt: isoOr(p.createdAt, def ? def.createdAt : EPOCH), updatedAt: isoOr(p.updatedAt, EPOCH) };
+      if (p.deleted) rec.deleted = true;
       const targets = cleanTargets(p.targets);
       if (targets) rec.targets = targets;
       const accounts = cleanAccounts(p.accounts);
@@ -405,17 +480,23 @@ const store = {
   loadActive() {
     let a = localStorage.getItem(ACTIVE_KEY);
     if (!a) { try { a = JSON.parse(localStorage.getItem(KEY_V1) || "{}").active; } catch (e) {} }
-    return PROFILE_IDS.includes(a) ? a : "son";
+    return a || "son";
   },
   saveActive(a) { localStorage.setItem(ACTIVE_KEY, a); }
 };
 
 let data = store.load();
 let active = store.loadActive();
+if (!liveProfiles().some(p => p.id === active)) active = liveProfiles()[0].id;
 
 // ===== Queries =====
 function live(list) { return list.filter(r => !r.deleted); }
-function profile(id) { return data.profiles.find(p => p.id === id) || { id, name: DEFAULT_NAMES[id] || id }; }
+function profile(id) { return data.profiles.find(p => p.id === id) || { id, name: DEFAULT_NAMES[id] || id, color: 0 }; }
+// Players shown as tabs, in the order they were created.
+function liveProfiles() {
+  return data.profiles.filter(p => !p.deleted).sort((a, b) => (a.createdAt || EPOCH) < (b.createdAt || EPOCH) ? -1 : (a.createdAt || EPOCH) > (b.createdAt || EPOCH) ? 1 : (a.id < b.id ? -1 : 1));
+}
+function profileColor(id) { return PROFILE_COLORS[(profile(id).color || 0) % PROFILE_COLORS.length]; }
 function myEntries() { return live(data.entries).filter(e => e.profileId === active); }
 function myGoals() { return live(data.goals).filter(g => g.profileId === active).sort((a, b) => a.createdAt < b.createdAt ? -1 : 1); }
 // Oldest first: by date, then by when the entry was logged.
@@ -428,7 +509,7 @@ function inRange(days) {
   return myEntries().filter(e => e.date >= from && e.date <= to);
 }
 function targetsFor(id) { return { ...DEFAULT_TARGETS, ...(profile(id).targets || {}) }; }
-function otherProfile() { return active === "son" ? "dad" : "son"; }
+function otherProfiles() { return liveProfiles().filter(p => p.id !== active); }
 function ratedEntries(profileId) {
   return chrono(live(data.entries).filter(e => e.profileId === profileId && e.rating && e.date <= todayStr()));
 }
@@ -448,7 +529,7 @@ function ratingsByType(profileId = active) {
 function lastRatingType() { const r = ratingsByType().find(x => !keySource(x.type)); return r ? r.type : "rapid"; }
 // Series for the chart: one per (player, rating type), points placed by date.
 function chartSeries(opts) {
-  const players = opts.compare ? [active, otherProfile()] : [active];
+  const players = opts.compare && opts.compare !== active && liveProfiles().some(p => p.id === opts.compare) ? [active, opts.compare] : [active];
   const out = [];
   for (const pid of players) {
     const byType = {};
@@ -460,6 +541,30 @@ function chartSeries(opts) {
     }
   }
   return out;
+}
+// ----- Patterns (Phase 5) -----
+function periodEntries(days) { return days ? inRange(days) : myEntries().filter(e => e.date <= todayStr()); }
+function mistakeCounts(days) {
+  const c = {};
+  for (const e of periodEntries(days)) for (const t of e.tags || []) c[t] = (c[t] || 0) + 1;
+  return Object.entries(c).map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1));
+}
+function openingStats(days) {
+  const m = {};
+  for (const e of periodEntries(days)) {
+    if (e.type !== "game" || !e.opening) continue;
+    const k = e.opening.toLowerCase();
+    const o = m[k] ||= { opening: e.opening, games: 0, w: 0, d: 0, l: 0 };
+    o.games++; o[e.result === "win" ? "w" : e.result === "draw" ? "d" : "l"]++;
+  }
+  return Object.values(m).map(o => ({ ...o, score: Math.round((o.w + o.d / 2) / o.games * 100) }))
+    .sort((a, b) => b.games - a.games || b.score - a.score || (a.opening < b.opening ? -1 : 1));
+}
+function tournaments(days) { return chrono(periodEntries(days).filter(e => e.type === "tournament")).reverse(); }
+function knownOpenings() {
+  const c = {};
+  for (const e of live(data.entries)) if (e.opening) c[e.opening] = (c[e.opening] || 0) + 1;
+  return Object.keys(c).sort((a, b) => c[b] - c[a]).slice(0, 40);
 }
 function backupDue(now = Date.now()) {
   if (syncCfg.enabled || !live(data.entries).length) return false;
@@ -517,10 +622,30 @@ function renameProfile(id, name) {
   p.name = name; p.updatedAt = stamp(); commit();
 }
 // Reset deletes everything for both profiles (as tombstones, so the reset also reaches other devices).
+function addProfile(name) {
+  if (liveProfiles().length >= MAX_PROFILES) return null;
+  const used = new Set(liveProfiles().map(p => p.color));
+  let color = 0; while (used.has(color) && color < PROFILE_COLORS.length - 1) color++;
+  const t = stamp();
+  const p = { id: uid(), name: name.slice(0, 40), color, createdAt: t, updatedAt: t };
+  data.profiles.push(p); commit();
+  return p.id;
+}
+// Removing a player hides them and their entries (tombstone on the profile only), so Undo brings everything back.
+function removeProfile(id) {
+  if (liveProfiles().length <= 1) return false;
+  updateRecord(data.profiles, id, { deleted: true });
+  if (active === id) { active = liveProfiles()[0].id; store.saveActive(active); render(); }
+  return true;
+}
 function resetAll() {
   const t = stamp();
   for (const r of [...data.entries, ...data.goals]) if (!r.deleted) { r.deleted = true; r.updatedAt = t; }
-  for (const p of data.profiles) { p.name = DEFAULT_NAMES[p.id] || p.id; p.updatedAt = t; }
+  for (const p of data.profiles) {
+    if (DEFAULT_NAMES[p.id]) { p.name = DEFAULT_NAMES[p.id]; delete p.deleted; } else p.deleted = true;
+    p.updatedAt = t;
+  }
+  if (!liveProfiles().some(p => p.id === active)) { active = liveProfiles()[0].id; store.saveActive(active); }
   commit();
 }
 
@@ -541,7 +666,7 @@ function renderStats() {
     { label: "Minutes 30d", value: r30.reduce((s, e) => s + (e.minutes || 0), 0), sub: "total training time" },
     { label: "Puzzles 30d", value: r30.reduce((s, e) => s + (e.puzzles || 0), 0), sub: "solved" },
     { label: "Games 30d", value: games.total, sub: games.total ? games.w + "W / " + games.d + "D / " + games.l + "L" : "no games logged" },
-    { label: "Tournaments 30d", value: r30.filter(e => e.type === "tournament").length, sub: "over-the-board events" }
+    { label: "Tournaments 30d", value: r30.filter(e => e.type === "tournament").length, sub: (() => { const t = tournaments(0).find(x => x.rounds); return t ? "last: " + (t.score != null ? t.score : "?") + "/" + t.rounds + (t.perf ? ", perf " + t.perf : "") : "over-the-board events"; })() }
   ];
   document.getElementById("stats").innerHTML = cards.map(c =>
     '<div class="card"><div class="label">' + esc(c.label) + '</div><div class="value">' + esc(c.value) + '</div><div class="sub">' + esc(c.sub) + "</div></div>"
@@ -573,6 +698,11 @@ function renderGoals() {
 
 function details(e) {
   const parts = [];
+  if (e.type === "tournament") {
+    if (e.tName) parts.push(e.tName);
+    if (e.rounds) parts.push((e.score != null ? e.score : "?") + "/" + e.rounds);
+    if (e.perf) parts.push("perf " + e.perf);
+  }
   if (e.minutes) parts.push(e.minutes + " min");
   if (e.type === "tactics" && e.puzzles) parts.push(e.puzzles + " puzzles");
   if (e.type === "game") parts.push(e.result + (e.opp ? " vs " + e.opp : ""));
@@ -589,11 +719,11 @@ function renderEntries() {
   if (!list.length) { wrap.innerHTML = '<div class="empty">No entries yet. Log the first session above.</div>'; return; }
   wrap.innerHTML = "<table><thead><tr><th>Date</th><th>Activity</th><th>Details</th><th>Rating</th><th>Notes</th><th></th></tr></thead><tbody>" +
     list.map(e =>
-      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + sourceBadge(e) + "</td><td>" + esc(details(e)) + "</td><td>" + esc(e.rating ? e.rating + " " + keyLabel(ratingKey(e)) : "") + "</td><td>" + esc(e.notes) + '</td><td style="white-space:nowrap"><button class="edit" data-edit="' + esc(e.id) + '" title="Edit" aria-label="Edit entry">✎</button><button class="del" data-del="' + esc(e.id) + '" title="Delete" aria-label="Delete entry">✕</button></td></tr>'
+      "<tr><td>" + shortDate(e.date) + "</td><td>" + esc(TYPE_LABELS[e.type] || e.type) + sourceBadge(e) + "</td><td>" + esc(details(e)) + "</td><td>" + esc(e.rating ? e.rating + " " + keyLabel(ratingKey(e)) : "") + "</td><td>" + (e.opening ? '<span class="tag opening">' + esc(e.opening) + "</span>" : "") + (e.tags || []).map(t => '<span class="tag">' + esc(t) + "</span>").join("") + ((e.opening || e.tags) && e.notes ? " " : "") + esc(e.notes) + '</td><td style="white-space:nowrap"><button class="edit" data-edit="' + esc(e.id) + '" title="Edit" aria-label="Edit entry">✎</button><button class="del" data-del="' + esc(e.id) + '" title="Delete" aria-label="Delete entry">✕</button></td></tr>'
     ).join("") + "</tbody></table>";
 }
 
-const chartOpts = { type: "all", compare: false };
+const chartOpts = { type: "all", compare: "" };
 let chartHits = [];   // drawn points with pixel positions, for the hover tooltip
 function seriesName(sr, many) {
   const type = keyLabel(sr.type);
@@ -606,8 +736,12 @@ function renderChartControls() {
   sel.innerHTML = '<option value="all">All types</option>' + KEY_ORDER.filter(t => present.has(t))
     .map(t => '<option value="' + t + '"' + (chartOpts.type === t ? " selected" : "") + ">" + esc(keyLabel(t)) + "</option>").join("");
   sel.value = chartOpts.type;
-  document.getElementById("chartCompare").checked = chartOpts.compare;
-  document.getElementById("compareName").textContent = profile(otherProfile()).name;
+  const others = otherProfiles();
+  if (chartOpts.compare && !others.some(p => p.id === chartOpts.compare)) chartOpts.compare = "";
+  const cmp = document.getElementById("chartCompare");
+  cmp.innerHTML = '<option value="">nobody</option>' + others.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
+  cmp.value = chartOpts.compare;
+  cmp.disabled = !others.length;
 }
 function drawChart() {
   const canvas = document.getElementById("chart");
@@ -708,6 +842,25 @@ function chartHover(ev) {
   tip.style.left = best.x + "px"; tip.style.top = best.y + "px"; tip.hidden = false;
 }
 
+const insightOpts = { days: 30 };
+function renderInsight() {
+  const days = insightOpts.days;
+  const mk = mistakeCounts(days);
+  const max = mk.length ? mk[0].count : 1;
+  document.getElementById("mistakeList").innerHTML = mk.length ? mk.slice(0, 8).map(m =>
+    '<div class="barrow"><span>' + esc(m.tag) + '</span><span class="bar" style="width:' + Math.max(2, Math.round(m.count / max * 100)) + '%"></span><span class="n">' + m.count + "</span></div>").join("")
+    : '<div class="empty">No mistakes tagged in this period. Tag entries (e.g. “time trouble”) to see patterns here.</div>';
+  const op = openingStats(days);
+  document.getElementById("openingTable").innerHTML = op.length
+    ? "<table><thead><tr><th>Opening</th><th class=\"num\">Games</th><th class=\"num\">W/D/L</th><th class=\"num\">Score</th></tr></thead><tbody>" +
+      op.slice(0, 8).map(o => "<tr><td>" + esc(o.opening) + '</td><td class="num">' + o.games + '</td><td class="num">' + o.w + "/" + o.d + "/" + o.l + '</td><td class="num">' + o.score + "%</td></tr>").join("") + "</tbody></table>"
+    : '<div class="empty">No games with an opening in this period. Imported games get theirs automatically.</div>';
+  const tn = tournaments(days);
+  document.getElementById("tournamentTable").innerHTML = tn.length
+    ? "<table><thead><tr><th>Date</th><th>Tournament</th><th class=\"num\">Score</th><th class=\"num\">Perf</th></tr></thead><tbody>" +
+      tn.slice(0, 8).map(t => "<tr><td>" + shortDate(t.date) + "</td><td>" + esc(t.tName || "—") + '</td><td class="num">' + (t.rounds ? esc((t.score != null ? t.score : "?") + "/" + t.rounds) : "—") + '</td><td class="num">' + esc(t.perf || "—") + "</td></tr>").join("") + "</tbody></table>"
+    : '<div class="empty">No tournaments in this period.</div>';
+}
 function renderBackup() {
   const b = document.getElementById("backupBanner");
   if (!b) return;
@@ -731,12 +884,12 @@ function showToast(text, undo) {
 }
 
 function render() {
-  document.body.style.setProperty("--accent", COLORS[active]);
-  for (const key of PROFILE_IDS) {
-    const tab = document.getElementById("tab-" + key);
-    tab.textContent = profile(key).name;
-    tab.classList.toggle("active", active === key);
-  }
+  document.body.style.setProperty("--accent", profileColor(active));
+  const profiles = liveProfiles();
+  document.getElementById("tabList").innerHTML = profiles.map(p =>
+    '<button class="tab' + (p.id === active ? " active" : "") + '" data-profile="' + esc(p.id) + '" title="Double-click to rename">' + esc(p.name) + "</button>").join("");
+  document.getElementById("removeProfileBtn").hidden = profiles.length <= 1;
+  document.getElementById("addProfileBtn").hidden = profiles.length >= MAX_PROFILES;
   renderStats();
   renderWeek();
   renderGoals();
@@ -746,6 +899,7 @@ function render() {
   renderSync();
   renderBackup();
   renderImport();
+  renderInsight();
 }
 
 // ===== Google Drive sync =====
@@ -916,7 +1070,8 @@ function fromLichess(g, username, profileId) {
     opp: posNum(theirs.rating),
     rating: rated ? mine.rating + (Number(mine.ratingDiff) || 0) : null,
     ratingType: rated ? type : null,
-    notes: "vs " + name + (g.opening && g.opening.name ? " · " + g.opening.name : "") + (g.rated ? "" : " · casual"),
+    notes: "vs " + name + (g.rated ? "" : " · casual"),
+    opening: g.opening && g.opening.name ? cleanText(g.opening.name, 60) : undefined,
     url: SOURCE_URL.lichess + g.id
   }, "lichess", g.id, end, profileId);
 }
@@ -946,7 +1101,8 @@ function fromChesscom(g, username, profileId) {
     opp: posNum(theirs.rating),
     rating: rated ? mine.rating : null,
     ratingType: rated ? type : null,
-    notes: "vs " + theirs.username + (eco ? " · " + eco : "") + (g.rated === false ? " · casual" : ""),
+    notes: "vs " + theirs.username + (g.rated === false ? " · casual" : ""),
+    opening: eco ? cleanText(eco, 60) : undefined,
     url: typeof g.url === "string" && g.url.startsWith(SOURCE_URL.chesscom) ? g.url : undefined
   }, "chesscom", gameId, g.end_time * 1000, profileId);
 }
@@ -1059,6 +1215,7 @@ async function importGames(profileId, source, now = Date.now()) {
     last = Math.max(last, Date.parse(e.createdAt));
     if (known.has(e.id) || e.date > todayStr()) continue;
     if (!e.url) delete e.url;
+    if (!e.opening) delete e.opening;
     data.entries.push(e); known.add(e.id); added++;
   }
   st[key] = { user: username.toLowerCase(), last, at: now, added };
@@ -1073,7 +1230,7 @@ async function importGames(profileId, source, now = Date.now()) {
 async function importAll(auto) {
   if (importState.busy) return;
   const st = loadImportState(), jobs = [];
-  for (const pid of PROFILE_IDS) for (const src of Object.keys(SOURCES)) {
+  for (const pid of liveProfiles().map(p => p.id)) for (const src of Object.keys(SOURCES)) {
     if (!(profile(pid).accounts || {})[src]) continue;
     const prev = st[pid + ":" + src];
     if (auto && prev && Date.now() - prev.at < IMPORT_AUTO_HOURS * 3600e3) continue;
@@ -1121,18 +1278,32 @@ function renderImport() {
 }
 
 // ===== Event wiring =====
-for (const key of PROFILE_IDS) {
-  const tab = document.getElementById("tab-" + key);
-  tab.addEventListener("click", () => {
-    if (editingId) stopEdit();
-    openTargets(false);
-    active = key; store.saveActive(active); render();
-  });
-  tab.addEventListener("dblclick", () => {
-    const n = prompt("Profile name:", profile(key).name);
-    if (n && n.trim()) renameProfile(key, n.trim().slice(0, 40));
-  });
+function switchProfile(id) {
+  if (editingId) stopEdit();
+  openTargets(false);
+  active = id; store.saveActive(active); render();
 }
+document.getElementById("tabList").addEventListener("click", ev => {
+  const id = ev.target.getAttribute("data-profile");
+  if (id && id !== active) switchProfile(id);
+});
+document.getElementById("tabList").addEventListener("dblclick", ev => {
+  const id = ev.target.getAttribute("data-profile");
+  if (!id) return;
+  const n = prompt("Player name:", profile(id).name);
+  if (n && n.trim()) renameProfile(id, n.trim().slice(0, 40));
+});
+document.getElementById("addProfileBtn").addEventListener("click", () => {
+  const n = prompt("New player's name:");
+  const id = n && n.trim() ? addProfile(n.trim()) : null;
+  if (id) switchProfile(id);
+});
+document.getElementById("removeProfileBtn").addEventListener("click", () => {
+  const p = profile(active);
+  if (!confirm("Remove " + p.name + " and hide all their entries and goals?")) return;
+  const id = p.id;
+  if (removeProfile(id)) showToast(p.name + " removed", () => { restoreRecord(data.profiles, id); switchProfile(id); });
+});
 
 document.getElementById("renameBtn").addEventListener("click", () => {
   const n = prompt("Profile name:", profile(active).name);
@@ -1143,7 +1314,30 @@ const fType = document.getElementById("fType");
 function syncForm() {
   document.getElementById("wrapPuzzles").style.display = fType.value === "tactics" ? "" : "none";
   document.getElementById("wrapGame").hidden = fType.value !== "game";
+  document.getElementById("wrapTournament").hidden = fType.value !== "tournament";
+  document.getElementById("wrapOpening").hidden = fType.value !== "game";
 }
+let formTags = [];
+function renderTagChips() {
+  const all = [...MISTAKE_TAGS, ...formTags.filter(t => !MISTAKE_TAGS.includes(t))];
+  document.getElementById("tagChips").innerHTML = all.map(t =>
+    '<button type="button" class="chip' + (formTags.includes(t) ? " on" : "") + '" data-tag="' + esc(t) + '" aria-pressed="' + formTags.includes(t) + '">' + esc(t) + "</button>").join("");
+  document.getElementById("openingList").innerHTML = knownOpenings().map(o => '<option value="' + esc(o) + '">').join("");
+}
+document.getElementById("tagChips").addEventListener("click", ev => {
+  const t = ev.target.getAttribute("data-tag");
+  if (!t) return;
+  formTags = formTags.includes(t) ? formTags.filter(x => x !== t) : cleanTags([...formTags, t]);
+  renderTagChips();
+});
+document.getElementById("fTagNew").addEventListener("keydown", ev => {
+  if (ev.key !== "Enter") return;
+  ev.preventDefault();
+  const t = cleanText(ev.target.value, 30).toLowerCase();
+  if (t) formTags = cleanTags([...formTags, t]);
+  ev.target.value = "";
+  renderTagChips();
+});
 fType.addEventListener("change", syncForm);
 
 let editingId = null;
@@ -1153,6 +1347,8 @@ function resetForm() {
   $("fDate").value = todayStr();
   $("fMinutes").value = 15;
   $("fRatingType").value = lastRatingType();
+  formTags = [];
+  renderTagChips();
   syncForm();
 }
 function startEdit(id) {
@@ -1162,6 +1358,9 @@ function startEdit(id) {
   $("fDate").value = e.date; fType.value = e.type; $("fMinutes").value = e.minutes || "";
   $("fPuzzles").value = e.puzzles || ""; $("fResult").value = e.result || "win"; $("fOpp").value = e.opp || "";
   $("fRating").value = e.rating || ""; $("fRatingType").value = e.ratingType || lastRatingType(); $("fNotes").value = e.notes || "";
+  $("fOpening").value = e.opening || ""; $("fTName").value = e.tName || ""; $("fTScore").value = e.score != null ? e.score : "";
+  $("fTRounds").value = e.rounds || ""; $("fTPerf").value = e.perf || "";
+  formTags = (e.tags || []).slice(); renderTagChips();
   $("formTitle").textContent = "Edit entry"; $("submitBtn").textContent = "Save changes"; $("cancelEdit").hidden = false;
   syncForm();
   $("entryForm").scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1187,9 +1386,21 @@ $("entryForm").addEventListener("submit", ev => {
     opp: fType.value === "game" ? (Number($("fOpp").value) || null) : null,
     rating,
     ratingType: rating ? $("fRatingType").value : null,
-    notes: $("fNotes").value.trim()
+    notes: $("fNotes").value.trim(),
+    opening: fType.value === "game" ? cleanText($("fOpening").value, 60) || undefined : undefined,
+    tags: formTags.length ? formTags.slice() : undefined
   };
-  if (editingId) { updateRecord(data.entries, editingId, fields); stopEdit(); showToast("Entry updated"); }
+  if (fType.value === "tournament") {
+    const rounds = Number($("fTRounds").value) || undefined, score = $("fTScore").value === "" ? undefined : Number($("fTScore").value);
+    if (score != null && (!rounds || score > rounds || !Number.isInteger(score * 2))) { alert("Points must be in steps of 0.5 and not more than the number of rounds."); return; }
+    Object.assign(fields, { tName: cleanText($("fTName").value, 60) || undefined, rounds, score, perf: Number($("fTPerf").value) || undefined });
+  } else Object.assign(fields, { tName: undefined, rounds: undefined, score: undefined, perf: undefined });
+  for (const k of Object.keys(fields)) if (fields[k] === undefined) delete fields[k];
+  if (editingId) {
+    const cur = data.entries.find(x => x.id === editingId);
+    if (cur) for (const k of ["opening", "tags", "tName", "rounds", "score", "perf"]) if (!(k in fields)) delete cur[k];
+    updateRecord(data.entries, editingId, fields); stopEdit(); showToast("Entry updated");
+  }
   else { addEntry(fields); resetForm(); }
 });
 
@@ -1241,8 +1452,9 @@ $("accountsForm").addEventListener("submit", ev => {
 });
 $("importNow").addEventListener("click", () => importAll(false));
 
+$("insightPeriod").addEventListener("change", ev => { insightOpts.days = Number(ev.target.value); renderInsight(); });
 $("chartType").addEventListener("change", ev => { chartOpts.type = ev.target.value; drawChart(); });
-$("chartCompare").addEventListener("change", ev => { chartOpts.compare = ev.target.checked; render(); });
+$("chartCompare").addEventListener("change", ev => { chartOpts.compare = ev.target.value; render(); });
 $("chart").addEventListener("pointermove", chartHover);
 $("chart").addEventListener("pointerdown", chartHover);
 $("chart").addEventListener("pointerleave", () => { $("chartTip").hidden = true; });
@@ -1289,7 +1501,7 @@ document.getElementById("importFile").addEventListener("change", ev => {
   ev.target.value = "";
 });
 document.getElementById("clearBtn").addEventListener("click", () => {
-  const msg = "Delete ALL data for both profiles?" + (syncCfg.enabled ? " This also deletes it from Google Drive on the next sync." : "") + " This cannot be undone.";
+  const msg = "Delete ALL data for all players?" + (syncCfg.enabled ? " This also deletes it from Google Drive on the next sync." : "") + " This cannot be undone.";
   if (confirm(msg)) resetAll();
 });
 window.addEventListener("resize", drawChart);
